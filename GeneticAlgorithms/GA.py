@@ -8,7 +8,7 @@ import math
 # CONFIG
 # ==========
 
-N_VARS = 3  # number of design variables (e.g., panel dimensions, spacings, material indices)
+N_VARS = 4  # number of design variables (e.g., panel dimensions, spacings, material indices)
 POP_SIZE = 150
 N_GEN = 120
 CXPB = 0.9   # crossover probability
