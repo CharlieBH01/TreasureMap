@@ -1,3 +1,4 @@
-import optimisation.bayesian
 
-optimisation.bayesian.BO()
+import GeneticAlgorithms.GA
+
+GeneticAlgorithms.GA.GA()

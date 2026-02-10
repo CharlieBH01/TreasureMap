@@ -17,7 +17,6 @@ from ax.plot.contour import plot_contour
 def BO() -> None:
     ax = AxClient()
     
-
     ax.create_experiment(
         name="adaptive_data_collection",
         parameters=[
