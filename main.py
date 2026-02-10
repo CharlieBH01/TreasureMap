@@ -1,4 +1,4 @@
 
 import GeneticAlgorithms.GA
 
-GeneticAlgorithms.GA.GA()
+GeneticAlgorithms.GA.run()
