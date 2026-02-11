@@ -9,7 +9,7 @@ import math
 random.seed(42)  # for reproducibility
 N_VARS = 3  # number of design variables (e.g., panel dimensions, spacings, material indices)
 POP_SIZE = 152
-N_GEN = 120
+N_GEN = 1000
 CXPB = 0.9   # crossover probability
 MUTPB = 0.1  # mutation probability
 TOURN_SIZE = 2
@@ -39,11 +39,13 @@ def evaluate(ind):
     z = ind[2]
 
     f1answer = models.fakes.f1(x, y, z)
+    f2answer = models.fakes.f2(x, y, z)
 
     # make it negative for minimisation:
     obj1 = f1answer
+    obj2 = f2answer
 
-    return (obj1,) #Ensure comma at the end for tuple (even if single objective)
+    return (obj1, obj2,) #Ensure comma at the end for tuple (even if single objective)
 
 def is_feasible(ind):
     """
@@ -66,7 +68,7 @@ def repair(ind):
 # ==========
 
 # Multi-objective: The weights correspond to the objectives, set negative for minimisation
-creator.create("FitnessObjective", base.Fitness, weights=(1.0,))
+creator.create("FitnessObjective", base.Fitness, weights=(1.0, 1.0,))
 creator.create("Individual", list, fitness=creator.FitnessObjective)
 
 toolbox = base.Toolbox()
@@ -82,7 +84,7 @@ def init_ind():
 toolbox.register("individual", init_ind)
 toolbox.register("population", tools.initRepeat, list, toolbox.individual)
 
-# Variation operators
+# Operators
 toolbox.register("mate", tools.cxSimulatedBinaryBounded,
                 low=[b[0] for b in BOUNDS],
                 up=[b[1] for b in BOUNDS],
@@ -104,7 +106,7 @@ def evaluate_with_constraints(ind):
         # You can pick any large penalty; keep consistent scaling
         PENALTY = 1e6
         # Match the number of objectives
-        return (PENALTY,)
+        return (PENALTY,PENALTY,)
     return evaluate(ind)
 
 toolbox.register("evaluate", evaluate_with_constraints)
