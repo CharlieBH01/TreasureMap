@@ -1,22 +1,5 @@
-def init_buildup(backingType: str) -> dict:
-    """
-    Initialize the buildup of a building element.
+from models.Topology import SFS, Slab
 
-    This method creates a dictionary representing the layers of a building element, including their thickness and thermal conductivity.
-
-    Returns:
-        dict: A dictionary containing the buildup information.
-    """
-    if backingType == "SFS":
-        return {
-            "Plasterboard": {"thickness": 0.1, "conductivity": 0.04, "resistance": None},
-            "Insulation": {"thickness": 0.2, "conductivity": 0.03, "resistance": None},
-            "SFS_web": {"thickness": 0.05, "conductivity": 50.0, "resistance": None},
-            "SFS_insul": {"thickness": 0.05, "conductivity": 50.0, "resistance": None}
-        }
-    else:
-        return None
-    
 
 def calcR_se(claddingType: str) -> float:
     """
@@ -93,7 +76,7 @@ def calcR_centre(layers: list, backingType: str, R_T: float, R_si: float = 0.13,
 def calcR_T(resistances: list) -> float:
     return sum(resistances)
 
-def calcR_centre_SFS(buildup: dict, R_T: float, insulationDepthStuds: float, flangeWidth: float, studDepth: float) -> float:
+def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
     """
     Calculate the corrected thermal resistance of a buildup.
 
@@ -103,34 +86,34 @@ def calcR_centre_SFS(buildup: dict, R_T: float, insulationDepthStuds: float, fla
         float: The calculated corrected thermal resistance in m²K/W.
     """
     # Lookups:
-    R_internalcavity: float = buildup["air_cavity"]["resistance"]
-    R_a: float = R_T - buildup["SFS_web"]["resistance"]
-    R_b: float = R_T - buildup["SFS_insul"]["resistance"]
-    Fac_a: float = buildup["SFS_web"]["factor"]
-    Fac_b: float = buildup["SFS_insul"]["factor"]
+    R_internalcavity: float = 0.13
+    R_a: float = R_T - sfs.SFS_web_resistance
+    R_b: float = R_T - sfs.SFS_insul_resistance
+    Fac_a: float = sfs.Frac_web
+    Fac_b: float = 1 - sfs.Frac_web
 
     R_max: float = R_a + R_b
     h_5: float = Fac_a/R_a + Fac_b/R_b
     R_5: float = 1/h_5
     R_min: float = R_5 + R_T - R_internalcavity
-    p = calcp(insulationDepthStuds, flangeWidth, studDepth, R_min, R_max)
-    R_T_SFS: float = p*R_max+(1-p)*R_min
-    return R_T_SFS
+    p = calcp(sfs=sfs, R_min=R_min, R_max=R_max)
+    R_centre: float = p*R_max+(1-p)*R_min
+    return R_centre
 
-def calcp(insulationDepthStuds: float, flangeWidth: float, studDepth: float, R_min: float, R_max:float) -> float:
+def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
     """
     Calculate the influence factor.
 
     Returns:
         float: The calculated correction factor.
     """
-    if insulationDepthStuds == 0.0:
+    if sfs.insulationDepthStuds == 0.0:
         p: float = 0.5
     else:
-        if flangeWidth <= 50e-3:
-            p: float = 0.8*(R_min/R_max)+0.32-0.2*(600/flangeWidth)-0.04*(studDepth/100)
+        if sfs.flangeWidth <= 50e-3:
+            p: float = 0.8*(R_min/R_max)+0.32-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth/100)
         else:
-            p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/flangeWidth)-0.04*(studDepth/100)
+            p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth/100)
     return p
 
 def calcdeltaU_f(A_f:float, lambda_f:float, n_f:float, d1:float, R_1:float, R_tot:float, ) -> float:
@@ -139,7 +122,7 @@ def calcdeltaU_f(A_f:float, lambda_f:float, n_f:float, d1:float, R_1:float, R_to
     """
     return 0.8*((lambda_f*A_f*n_f)/d1)*((R_1/R_tot)**2)
 
-def calcdeltaU_b(spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: float) -> float:
+def calcdeltaU_b(slab: Slab, spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: float) -> float:
     """
     Calculates the thermal losses from the brackets at the slab.
     
@@ -151,17 +134,17 @@ def calcdeltaU_b(spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: fl
     freq_bracket: float = calcfreq_bracket( spacing_bracket_slab_vert,  spacing_bracket_slab_hor)
     return Chi_b * freq_bracket
 
-def calcfreq_bracket( spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: float) -> float:
-    if spacing_bracket_slab_vert != 0 and spacing_bracket_slab_hor != 0:
-        return 1/(spacing_bracket_slab_vert*spacing_bracket_slab_hor)
+def calcfreq_bracket(slab: Slab) -> float:
+    if slab.spacing_bracket_slab_vert != 0 and slab.spacing_bracket_slab_hor != 0:
+        return 1/(slab.spacing_bracket_slab_vert*slab.spacing_bracket_slab_hor)
     else:
         return None
 
-def calcdeltaU_s(L_slab: float, ThermalBridge_slab: float,  h_wall: float) -> float:
+def calcdeltaU_s(slab: Slab) -> float:
     """
     Calculates the thermal losses from the shelf angle at the slab.
     """
-    return (ThermalBridge_slab*L_slab)/(L_slab*(h_wall/1000))
+    return (slab.ThermalBridge_slab*slab.L_slab)/(slab.L_slab*(slab.h_wall/1000))
 
 def calcChi_b() -> float:
     """
