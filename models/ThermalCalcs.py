@@ -8,19 +8,15 @@ def init_buildup(backingType: str) -> dict:
         dict: A dictionary containing the buildup information.
     """
     if backingType == "SFS":
-        buildup = {
+        return {
             "Plasterboard": {"thickness": 0.1, "conductivity": 0.04, "resistance": None},
             "Insulation": {"thickness": 0.2, "conductivity": 0.03, "resistance": None},
             "SFS_web": {"thickness": 0.05, "conductivity": 50.0, "resistance": None},
             "SFS_insul": {"thickness": 0.05, "conductivity": 50.0, "resistance": None}
         }
-    elif backingType == "Blockwork":
-        buildup = {
-            "1": {"description": "Plasterboard", "thickness": 0.1, "conductivity": 0.04, "resistance": None},
-            "2": {"description": "Insulation", "thickness": 0.2, "conductivity": 0.03, "resistance": None},
-            "3": {"description": "Blockwork", "thickness": 0.05, "conductivity": 0.02, "resistance": None}
-        }
-    return buildup
+    else:
+        return None
+    
 
 def calcR_se(claddingType: str) -> float:
     """
@@ -32,12 +28,11 @@ def calcR_se(claddingType: str) -> float:
         float: The external surface thermal resistance in m²K/W.
     """
     if claddingType == "Ventilated Rainscreen":
-        R_se:float = 0.13
+        return 0.13
     elif claddingType == "Brick":
-        R_se:float = 0.04
+        return 0.04
     else:
-        R_se:float = None
-    return R_se
+        return None
 
 def calcR_si() -> float:
     """
@@ -60,7 +55,10 @@ def calcRtoU(R: float) -> float:
     Returns:
         float: The calculated U-value in W/m²K.
     """
-    return 1/R
+    if R != 0:
+        return 1/R
+    else:
+        return None
 
 def calcR(thickness: float, conductivity: float, factor: float = 1.0) -> float:
     """
@@ -72,9 +70,12 @@ def calcR(thickness: float, conductivity: float, factor: float = 1.0) -> float:
     Returns:
         float: The calculated thermal resistance in m²K/W.
     """
-    return factor * thickness / (conductivity)
+    if conductivity != 0 and thickness !=0:
+        return factor * thickness / (conductivity)
+    else:
+        return None
 
-def calcR_centre(backingType: str, buildup: dict, claddingType: str, R_si: float = 0.13, R_se: float = 0.13) -> float:
+def calcR_centre(layers: list, backingType: str, R_T: float, R_si: float = 0.13, R_se: float = 0.13) -> float:
     """
     Calculate the thermal resistance of a buildup.
 
@@ -84,17 +85,15 @@ def calcR_centre(backingType: str, buildup: dict, claddingType: str, R_si: float
         float: The calculated thermal resistance of the buildup in m²K/W.
     """
     if backingType != "SFS":
-        R_centre: float = sum([calcR(layer["thickness"], layer["conductivity"]) for layer in buildup.values()]) + R_si + R_se
+        R_centre: float = R_T + R_si + R_se
     else:
-        R_centre: float = calcR_centre_SFS(buildup)
-
+        R_centre: float = calcR_centre_SFS(layers)
     return R_centre
 
-def calcR_T(buildup: dict) -> float:
+def calcR_T(resistances: list) -> float:
+    return sum(resistances)
 
-    return sum([calcR(layer["thickness"], layer["conductivity"]) for layer in buildup.values()])
-
-def calcR_T_SFS(buildup: dict, insulationDepthStuds: float, flangeWidth: float, studDepth: float) -> float:
+def calcR_centre_SFS(buildup: dict, R_T: float, insulationDepthStuds: float, flangeWidth: float, studDepth: float) -> float:
     """
     Calculate the corrected thermal resistance of a buildup.
 
@@ -103,12 +102,15 @@ def calcR_T_SFS(buildup: dict, insulationDepthStuds: float, flangeWidth: float, 
     Returns:
         float: The calculated corrected thermal resistance in m²K/W.
     """
-    R_T: float = calcR_T(buildup)
+    # Lookups:
     R_internalcavity: float = buildup["air_cavity"]["resistance"]
     R_a: float = R_T - buildup["SFS_web"]["resistance"]
     R_b: float = R_T - buildup["SFS_insul"]["resistance"]
+    Fac_a: float = buildup["SFS_web"]["factor"]
+    Fac_b: float = buildup["SFS_insul"]["factor"]
+
     R_max: float = R_a + R_b
-    h_5: float = buildup["SFS_web"]["factor"]/buildup["SFS_web"]["resistance"] + buildup["SFS_insul"]["factor"]/buildup["SFS_insul"]["resistance"]
+    h_5: float = Fac_a/R_a + Fac_b/R_b
     R_5: float = 1/h_5
     R_min: float = R_5 + R_T - R_internalcavity
     p = calcp(insulationDepthStuds, flangeWidth, studDepth, R_min, R_max)
@@ -118,8 +120,6 @@ def calcR_T_SFS(buildup: dict, insulationDepthStuds: float, flangeWidth: float, 
 def calcp(insulationDepthStuds: float, flangeWidth: float, studDepth: float, R_min: float, R_max:float) -> float:
     """
     Calculate the influence factor.
-
-    
 
     Returns:
         float: The calculated correction factor.
@@ -152,7 +152,10 @@ def calcdeltaU_b(spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: fl
     return Chi_b * freq_bracket
 
 def calcfreq_bracket( spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: float) -> float:
-    return 1/(spacing_bracket_slab_vert*spacing_bracket_slab_hor)
+    if spacing_bracket_slab_vert != 0 and spacing_bracket_slab_hor != 0:
+        return 1/(spacing_bracket_slab_vert*spacing_bracket_slab_hor)
+    else:
+        return None
 
 def calcdeltaU_s(L_slab: float, ThermalBridge_slab: float,  h_wall: float) -> float:
     """
@@ -172,27 +175,17 @@ def calcdeltaU_slab(deltaU_s: float, deltaU_b: float) -> float: ## Only input th
     return deltaU_s + deltaU_b
 
 
-def calcU_centre(U: float, deltaU_f: float, deltaU_b: float, deltaU_s:float) -> float:
+def calcU_centre(U_buildup: float, deltaU_f: float, deltaU_b: float, deltaU_s:float) -> float:
     """
     Calculates the Centre wall U_value.
     
     :return: Description
     :rtype: float
     """
-
-    return U + deltaU_f + deltaU_b + deltaU_s
+    return U_buildup + deltaU_f + deltaU_b + deltaU_s
 
 def calcU_total(U_centre: float, deltaU_slab: float) -> float:
     """
     Calculates the final, total U_value.
     """
     return U_centre + deltaU_slab
-
-def applyFOS(FOS: float, quantity: float) -> float:
-    """
-    Applies a FOS
-    
-    :return: Description
-    :rtype: float
-    """
-    return FOS*quantity
