@@ -1,7 +1,6 @@
-from models.Geometries2 import BuildupBase, Layer, SFS, Slab, Fixing
+from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement
 
-
-def calcR_se(buildup: BuildupBase) -> float:
+def calcR_se(buildup: BuildUp) -> float:
     """
     Calculate the external surface thermal resistance.
 
@@ -58,10 +57,10 @@ def calcR_layer(layer: Layer) -> float:
     else:
         return None
     
-def calcR_T(buildup: BuildupBase) -> float:
+def calcR_T(buildup: BuildUp) -> float:
     return sum(layer.resistance for layer in buildup.layers)
 
-def calcR_centre(buildup: BuildupBase) -> float:
+def calcR_centre(buildup: BuildUp) -> float:
     """
     Calculate the thermal resistance of a buildup.
 
@@ -70,13 +69,13 @@ def calcR_centre(buildup: BuildupBase) -> float:
     Returns:
         float: The calculated thermal resistance of the buildup in m²K/W.
     """
-    if buildup.backingType != "SFS":
-        buildup.R_centre = buildup.R_T + buildup.R_si + buildup.R_se
-    else:
+    if buildup.backingType == "SFS":
         buildup.R_centre = calcR_centre_SFS(buildup.sfs, buildup.R_T)
+    else:
+        buildup.R_centre = buildup.R_T + buildup.R_si + buildup.R_se
     return buildup.R_centre
 
-def calcR_centre_SFS(sfs: SFS) -> float:
+def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
     """
     Calculate the corrected thermal resistance of a buildup.
 
@@ -86,7 +85,6 @@ def calcR_centre_SFS(sfs: SFS) -> float:
         float: The calculated corrected thermal resistance in m²K/W.
     """
     # Lookups:
-    R_T = sfs.R_T
     R_internalcavity = 0.13
     R_a = R_T - sfs.web_resistance
     R_b: float = R_T - sfs.insul_resistance
@@ -116,24 +114,17 @@ def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
             p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth*10)
     return p
 
-def calcdeltaU_f(fixing: Fixing, n_f:float, layer_penetrated: Layer, buildup: BuildupBase, ) -> float:
+def calcdeltaU_f(fixingArrangement: FixingArrangement) -> float:
     """
     Calculates the thermal losses from the fixings
     """
-    return 0.8*((fixing.conductivity*fixing.A_f*n_f)/fixing.d1)*((buildup.R_1/buildup.R_tot)**2)
+    return 0.8*((fixingArrangement.fixing.conductivity*fixingArrangement.fixing.A_f*fixingArrangement.n_f)/fixingArrangement.d_1)*((fixingArrangement.R_1/fixingArrangement.buildup.R_T)**2)
 
-def calcfreq_bracket(slab: Slab) -> float:
-    if slab.spacing_bracket_slab_vert != 0 and slab.spacing_bracket_slab_hor != 0:
-        return 1/(slab.spacing_bracket_slab_vert*slab.spacing_bracket_slab_hor)
-    else:
-        return None
+def calcdeltaU_b(bracketArrangement: BracketArrangement) -> float:
+    return bracketArrangement.bracket.Chi_b * bracketArrangement.freq_bracket
 
-def calcdeltaU_slab(slab: Slab, ThermalBridgeSlab: float) -> float: ## Only input the slab brackets
-    deltaU_s = (ThermalBridgeSlab*slab.L_slab)/(slab.L_slab*slab.h_wall) # losses from the angle at the slab
-    Chi_b: float = 0.054 # Must create a function from the spreadsheet
-    freq_bracket: float = calcfreq_bracket(slab.spacing_bracket_slab_vert, slab.spacing_bracket_slab_hor)
-    deltaU_b: float = Chi_b * freq_bracket
-    return deltaU_s + deltaU_b
+def calcdeltaU_slab(slab: Slab) -> float: ## Only input the slab brackets
+    return (slab.ThermalBridge*slab.L_slab)/(slab.L_slab*slab.h_wall) # losses from the angle at the slab
 
 def calcU_centre(U_buildup: float, deltaU_f: float, deltaU_slab: float) -> float:
     """
