@@ -1,7 +1,7 @@
-from models.Topology import SFS, Slab
+from models.Geometries2 import BuildupBase, Layer, SFS, Slab, Fixing
 
 
-def calcR_se(claddingType: str) -> float:
+def calcR_se(buildup: BuildupBase) -> float:
     """
     Calculate the external surface thermal resistance.
 
@@ -10,9 +10,9 @@ def calcR_se(claddingType: str) -> float:
     Returns:
         float: The external surface thermal resistance in m²K/W.
     """
-    if claddingType == "Ventilated Rainscreen":
+    if buildup.claddingType == "Ventilated Rainscreen":
         return 0.13
-    elif claddingType == "Brick":
+    elif buildup.claddingType == "Brick":
         return 0.04
     else:
         return None
@@ -43,7 +43,7 @@ def calcRtoU(R: float) -> float:
     else:
         return None
 
-def calcR(thickness: float, conductivity: float, factor: float = 1.0) -> float:
+def calcR_layer(layer: Layer) -> float:
     """
     Calculate the thermal resistance of a building element.
 
@@ -53,12 +53,15 @@ def calcR(thickness: float, conductivity: float, factor: float = 1.0) -> float:
     Returns:
         float: The calculated thermal resistance in m²K/W.
     """
-    if conductivity != 0 and thickness !=0:
-        return factor * thickness / (conductivity)
+    if layer.conductivity != 0 and layer.thickness !=0:
+        return layer.factor * layer.thickness / (layer.conductivity)
     else:
         return None
+    
+def calcR_T(buildup: BuildupBase) -> float:
+    return sum(layer.resistance for layer in buildup.layers)
 
-def calcR_centre(layers: list, backingType: str, R_T: float, R_si: float = 0.13, R_se: float = 0.13) -> float:
+def calcR_centre(buildup: BuildupBase) -> float:
     """
     Calculate the thermal resistance of a buildup.
 
@@ -67,16 +70,13 @@ def calcR_centre(layers: list, backingType: str, R_T: float, R_si: float = 0.13,
     Returns:
         float: The calculated thermal resistance of the buildup in m²K/W.
     """
-    if backingType != "SFS":
-        R_centre: float = R_T + R_si + R_se
+    if buildup.backingType != "SFS":
+        buildup.R_centre = buildup.R_T + buildup.R_si + buildup.R_se
     else:
-        R_centre: float = calcR_centre_SFS(layers)
-    return R_centre
+        buildup.R_centre = calcR_centre_SFS(buildup.sfs, buildup.R_T)
+    return buildup.R_centre
 
-def calcR_T(resistances: list) -> float:
-    return sum(resistances)
-
-def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
+def calcR_centre_SFS(sfs: SFS) -> float:
     """
     Calculate the corrected thermal resistance of a buildup.
 
@@ -86,19 +86,19 @@ def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
         float: The calculated corrected thermal resistance in m²K/W.
     """
     # Lookups:
-    R_internalcavity: float = 0.13
-    R_a: float = R_T - sfs.SFS_web_resistance
-    R_b: float = R_T - sfs.SFS_insul_resistance
+    R_T = sfs.R_T
+    R_internalcavity = 0.13
+    R_a = R_T - sfs.web_resistance
+    R_b: float = R_T - sfs.insul_resistance
     Fac_a: float = sfs.Frac_web
     Fac_b: float = 1 - sfs.Frac_web
 
-    R_max: float = R_a + R_b
-    h_5: float = Fac_a/R_a + Fac_b/R_b
-    R_5: float = 1/h_5
-    R_min: float = R_5 + R_T - R_internalcavity
+    R_max = R_a + R_b
+    h_5 = Fac_a/R_a + Fac_b/R_b
+    R_5 = 1/h_5
+    R_min = R_5 + R_T - R_internalcavity
     p = calcp(sfs=sfs, R_min=R_min, R_max=R_max)
-    R_centre: float = p*R_max+(1-p)*R_min
-    return R_centre
+    return p*R_max+(1-p)*R_min
 
 def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
     """
@@ -111,28 +111,16 @@ def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
         p: float = 0.5
     else:
         if sfs.flangeWidth <= 50e-3:
-            p: float = 0.8*(R_min/R_max)+0.32-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth/100)
+            p: float = 0.8*(R_min/R_max)+0.32-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth*10)
         else:
-            p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth/100)
+            p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth*10)
     return p
 
-def calcdeltaU_f(A_f:float, lambda_f:float, n_f:float, d1:float, R_1:float, R_tot:float, ) -> float:
+def calcdeltaU_f(fixing: Fixing, n_f:float, layer_penetrated: Layer, buildup: BuildupBase, ) -> float:
     """
     Calculates the thermal losses from the fixings
     """
-    return 0.8*((lambda_f*A_f*n_f)/d1)*((R_1/R_tot)**2)
-
-def calcdeltaU_b(slab: Slab, spacing_bracket_slab_vert: float,  spacing_bracket_slab_hor: float) -> float:
-    """
-    Calculates the thermal losses from the brackets at the slab.
-    
-    :return: Description
-    :rtype: float
-    """
-
-    Chi_b: float = calcChi_b()
-    freq_bracket: float = calcfreq_bracket( spacing_bracket_slab_vert,  spacing_bracket_slab_hor)
-    return Chi_b * freq_bracket
+    return 0.8*((fixing.conductivity*fixing.A_f*n_f)/fixing.d1)*((buildup.R_1/buildup.R_tot)**2)
 
 def calcfreq_bracket(slab: Slab) -> float:
     if slab.spacing_bracket_slab_vert != 0 and slab.spacing_bracket_slab_hor != 0:
@@ -140,32 +128,21 @@ def calcfreq_bracket(slab: Slab) -> float:
     else:
         return None
 
-def calcdeltaU_s(slab: Slab) -> float:
-    """
-    Calculates the thermal losses from the shelf angle at the slab.
-    """
-    return (slab.ThermalBridge_slab*slab.L_slab)/(slab.L_slab*(slab.h_wall/1000))
-
-def calcChi_b() -> float:
-    """
-    Calculates the Chi factor for the brackets. 
-    """
-    return 0.054  ###########Must create a function from the spreadsheet
-
-
-def calcdeltaU_slab(deltaU_s: float, deltaU_b: float) -> float: ## Only input the slab brackets
-
+def calcdeltaU_slab(slab: Slab, ThermalBridgeSlab: float) -> float: ## Only input the slab brackets
+    deltaU_s = (ThermalBridgeSlab*slab.L_slab)/(slab.L_slab*slab.h_wall) # losses from the angle at the slab
+    Chi_b: float = 0.054 # Must create a function from the spreadsheet
+    freq_bracket: float = calcfreq_bracket(slab.spacing_bracket_slab_vert, slab.spacing_bracket_slab_hor)
+    deltaU_b: float = Chi_b * freq_bracket
     return deltaU_s + deltaU_b
 
-
-def calcU_centre(U_buildup: float, deltaU_f: float, deltaU_b: float, deltaU_s:float) -> float:
+def calcU_centre(U_buildup: float, deltaU_f: float, deltaU_slab: float) -> float:
     """
     Calculates the Centre wall U_value.
     
     :return: Description
     :rtype: float
     """
-    return U_buildup + deltaU_f + deltaU_b + deltaU_s
+    return U_buildup + deltaU_f + deltaU_slab
 
 def calcU_total(U_centre: float, deltaU_slab: float) -> float:
     """
