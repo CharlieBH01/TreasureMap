@@ -1,4 +1,4 @@
-from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement
+from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement, Facade
 
 def calcR_se(buildup: BuildUp) -> float:
     """
@@ -58,7 +58,7 @@ def calcR_layer(layer: Layer) -> float:
         return None
     
 def calcR_T(buildup: BuildUp) -> float:
-    return sum(layer.resistance for layer in buildup.layers)
+    return sum(layer.resistance for layer in buildup.layers) + buildup.R_si + buildup.R_se
 
 def calcR_centre(buildup: BuildUp) -> float:
     """
@@ -70,10 +70,9 @@ def calcR_centre(buildup: BuildUp) -> float:
         float: The calculated thermal resistance of the buildup in m²K/W.
     """
     if buildup.backingType == "SFS":
-        buildup.R_centre = calcR_centre_SFS(buildup.sfs, buildup.R_T)
+        return calcR_centre_SFS(buildup.sfs, buildup.R_T)
     else:
-        buildup.R_centre = buildup.R_T + buildup.R_si + buildup.R_se
-    return buildup.R_centre
+        return buildup.R_T + buildup.R_si + buildup.R_se
 
 def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
     """
@@ -86,13 +85,12 @@ def calcR_centre_SFS(sfs: SFS, R_T: float) -> float:
     """
     # Lookups:
     R_internalcavity = 0.13
-    R_a = R_T - sfs.web_resistance
-    R_b: float = R_T - sfs.insul_resistance
-    Fac_a: float = sfs.Frac_web
-    Fac_b: float = 1 - sfs.Frac_web
+    R_a = R_T + sfs.insul_resistance
+    R_b: float = R_T + sfs.web_resistance
 
-    R_max = R_a + R_b
-    h_5 = Fac_a/R_a + Fac_b/R_b
+    h_R_max = sfs.Frac_insul/R_a + sfs.Frac_web/R_b
+    R_max = 1/h_R_max
+    h_5 = sfs.Frac_insul/sfs.insul_resistance + sfs.Frac_web/sfs.web_resistance
     R_5 = 1/h_5
     R_min = R_5 + R_T - R_internalcavity
     p = calcp(sfs=sfs, R_min=R_min, R_max=R_max)
@@ -109,16 +107,16 @@ def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
         p: float = 0.5
     else:
         if sfs.flangeWidth <= 50e-3:
-            p: float = 0.8*(R_min/R_max)+0.32-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth*10)
+            p: float = 0.8*(R_min/R_max)+0.32 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.studDepth/100)
         else:
-            p: float = 0.8*(R_min/R_max)+0.24-0.2*(600/sfs.flangeWidth)-0.04*(sfs.studDepth*10)
+            p: float = 0.8*(R_min/R_max)+0.24 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.studDepth/100)
     return p
 
 def calcdeltaU_f(fixingArrangement: FixingArrangement) -> float:
     """
     Calculates the thermal losses from the fixings
     """
-    return 0.8*((fixingArrangement.fixing.conductivity*fixingArrangement.fixing.A_f*fixingArrangement.n_f)/fixingArrangement.d_1)*((fixingArrangement.R_1/fixingArrangement.buildup.R_T)**2)
+    return 0.8*((fixingArrangement.fixing.conductivity*fixingArrangement.fixing.Area*fixingArrangement.n_f)/fixingArrangement.d_1) * ((fixingArrangement.R_1/fixingArrangement.buildup.R_centre)**2)
 
 def calcdeltaU_b(bracketArrangement: BracketArrangement) -> float:
     return bracketArrangement.bracket.Chi_b * bracketArrangement.freq_bracket
@@ -126,17 +124,17 @@ def calcdeltaU_b(bracketArrangement: BracketArrangement) -> float:
 def calcdeltaU_slab(slab: Slab) -> float: ## Only input the slab brackets
     return (slab.ThermalBridge*slab.L_slab)/(slab.L_slab*slab.h_wall) # losses from the angle at the slab
 
-def calcU_centre(U_buildup: float, deltaU_f: float, deltaU_slab: float) -> float:
+def calcU_centre(facade: Facade) -> float:
     """
     Calculates the Centre wall U_value.
     
     :return: Description
     :rtype: float
     """
-    return U_buildup + deltaU_f + deltaU_slab
+    return facade.buildup.U_centre + facade.fixingArrangement.deltaU + facade.bracketArrangement.deltaU
 
-def calcU_total(U_centre: float, deltaU_slab: float) -> float:
+def calcU_total(facade: Facade) -> float:
     """
     Calculates the final, total U_value.
     """
-    return U_centre + deltaU_slab
+    return facade.U_centre + facade.slab.deltaU
