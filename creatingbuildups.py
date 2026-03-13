@@ -1,6 +1,8 @@
 import models.Geometries2 as Geo
 import models.ThermalCalcs as Thermal
 import time
+import eurocodepy.ec3 as ec3
+from steelpy import aisc
 
 time_start = time.time()
 layers = [
@@ -10,17 +12,24 @@ layers = [
     Geo.Layer("Plasterboard", position=5, thickness=0.015, conductivity=0.25),
 ]
 
+
+
+sectionHor = Geo.Profile_I("IPE300")
+sectionHor = Geo.Profile_I("IPE300")
+
+steel = ec3.Steel("S355")
+
+
 sfs = Geo.SFS(
-    flangeWidth=0.040,
-    studDepth=0.150,
     insulationDepthStuds=0.150,
     h_wall = 3.5,
     n_studs_hor = 3,
-    studGauge=0.0015,
     studSpacingHor=0.45,
+    sectionHor=sectionHor,
+    sectionVert=sectionVert
 )
 
-buildup = Geo.BuildUp(layers=layers, claddingType="Rainscreen", backingType="SFS", sfs=sfs)
+buildup = Geo.BuildUp(layers=layers, claddingType="Ceramic Open Jointed Rainscreen", backingType="SFS", sfs=sfs)
 buildup.R_T = Thermal.calcR_T(buildup)
 buildup.R_centre = Thermal.calcR_centre(buildup)
 buildup.U_centre = Thermal.calcRtoU(buildup.R_centre)

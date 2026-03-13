@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 import math as Math
 from typing import Optional
+import eurocodepy.ec3 as ec3
 
 @dataclass
 class Layer:
@@ -37,23 +38,36 @@ class Slab:
     deltaU: float = field(init = False)
 
 @dataclass
+class Profile_I:
+    type:str
+    def __post_init__(self):
+        data: dict = ec3.ProfilesI[self.type] #this wont be stored for now
+        self.b = data.b * 1e-2 #cm to m
+        self.h = data.h * 1e-2 #cm to m
+        self.t_web = data.tw * 1e-2 #cm to m
+        self.t_flange = data.tf * 1e-2 #cm to m
+        self.studGauge = self.t_web #Need this only for the thermal bridge (arbitrary value)
+        self.I_y = data.Iy * 1e-8 # convert cm^4 to m^4
+
+
+@dataclass
 class SFS:
-    flangeWidth: float
-    studDepth: float
     insulationDepthStuds: float
     n_studs_hor: int
     h_wall: float
-    studGauge: float
+    
     studSpacingHor: float
+    sectionHor: Profile_I # use | Profile_RHS
+    sectionVert: Profile_I # use | Profile_RHS
     webConductivity: float = 50.0 # W/mK for steel
     insulConductivity: float = 0.035 # W/mK for insulation
     def __post_init__(self):
         self.studSpacingVert = self.h_wall / (self.n_studs_hor + 1)
-        self.Frac_web_hor = self.studGauge / (self.h_wall / self.n_studs_hor)
-        self.Frac_web_vert = self.studGauge / self.studSpacingHor
+        self.Frac_web_hor = self.sectionHor.studGauge / (self.h_wall / self.n_studs_hor)
+        self.Frac_web_vert = self.sectionVert.studGauge / self.studSpacingHor
         self.Frac_web = self.Frac_web_hor + self.Frac_web_vert ## review this
         self.Frac_insul = 1 - self.Frac_web
-        self.web_resistance: float = self.studDepth/self.webConductivity # conductivity of steel is 50 W/mK
+        self.web_resistance: float = self.sectionVert.h/self.webConductivity # conductivity of steel is 50 W/mK
         if self.insulationDepthStuds != 0.0:
             self.insul_resistance: float = self.insulationDepthStuds/self.insulConductivity #Conductivity of insulation is 0.035 W/mK
         else:

@@ -106,10 +106,10 @@ def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
     if sfs.insulationDepthStuds == 0.0:
         p: float = 0.5
     else:
-        if sfs.flangeWidth <= 50e-3:
-            p: float = 0.8*(R_min/R_max)+0.32 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.studDepth/100)
+        if sfs.sectionVert.b <= 50e-3:
+            p: float = 0.8*(R_min/R_max)+0.32 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.sectionVert.h/100)
         else:
-            p: float = 0.8*(R_min/R_max)+0.24 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.studDepth/100)
+            p: float = 0.8*(R_min/R_max)+0.24 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(1000*sfs.sectionVert.h/100)
     return p
 
 def calcdeltaU_f(fixingArrangement: FixingArrangement) -> float:
