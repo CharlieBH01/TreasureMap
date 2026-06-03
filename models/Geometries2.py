@@ -4,19 +4,26 @@ from typing import Optional
 import eurocodepy.ec3 as ec3
 
 @dataclass
+class Material:
+    name:str
+    density: Optional[float] = None
+    conductivity: Optional[float] = None
+    resistance: Optional[float] = None
+
+@dataclass
 class Layer:
     name: str
     position: int
     thickness: float
-    conductivity: Optional[float] = None
+    material: Optional[Material] = None
     resistance: Optional[float] = None
     factor: float = 1.0
     def __post_init__(self):
-        if self.resistance is None:
-            if self.conductivity != 0 and self.thickness != 0 and self.resistance is None:
-                self.resistance: float = self.factor * self.thickness / (self.conductivity)
+        if self.material.resistance is None:
+            if self.material.conductivity != 0 and self.thickness != 0 and self.material.resistance is None:
+                self.material.resistance = self.factor * self.thickness / (self.material.conductivity)
             else:
-                self.resistance: float = None
+                self.material.resistance = None
 
 @dataclass
 class BuildUp:
@@ -38,27 +45,21 @@ class Slab:
     deltaU: float = field(init = False)
 
 @dataclass
-class Profile_I:
-    type:str
-    def __post_init__(self):
-        data: dict = ec3.ProfilesI[self.type] #this wont be stored for now
-        self.b = data.b * 1e-2 #cm to m
-        self.h = data.h * 1e-2 #cm to m
-        self.t_web = data.tw * 1e-2 #cm to m
-        self.t_flange = data.tf * 1e-2 #cm to m
-        self.studGauge = self.t_web #Need this only for the thermal bridge (arbitrary value)
-        self.I_y = data.Iy * 1e-8 # convert cm^4 to m^4
-
+class Profile_C:
+    studDepth : float
+    studGauge : float
+    flangeWidth : float
+    I_y : float = field(init = False)
 
 @dataclass
 class SFS:
-    insulationDepthStuds: float
+    insulationDepth: float
     n_studs_hor: int
     h_wall: float
     
     studSpacingHor: float
-    sectionHor: Profile_I # use | Profile_RHS
-    sectionVert: Profile_I # use | Profile_RHS
+    sectionHor: Profile_C # use | Profile_RHS
+    sectionVert: Profile_C # use | Profile_RHS
     webConductivity: float = 50.0 # W/mK for steel
     insulConductivity: float = 0.035 # W/mK for insulation
     def __post_init__(self):
@@ -67,9 +68,9 @@ class SFS:
         self.Frac_web_vert = self.sectionVert.studGauge / self.studSpacingHor
         self.Frac_web = self.Frac_web_hor + self.Frac_web_vert ## review this
         self.Frac_insul = 1 - self.Frac_web
-        self.web_resistance: float = self.sectionVert.h/self.webConductivity # conductivity of steel is 50 W/mK
-        if self.insulationDepthStuds != 0.0:
-            self.insul_resistance: float = self.insulationDepthStuds/self.insulConductivity #Conductivity of insulation is 0.035 W/mK
+        self.web_resistance: float = self.sectionVert.studDepth/self.webConductivity # conductivity of steel is 50 W/mK
+        if self.insulationDepth != 0.0:
+            self.insul_resistance: float = self.insulationDepth/self.insulConductivity #Conductivity of insulation is 0.035 W/mK
         else:
             self.insul_resistance: float = 0.180
 
@@ -94,7 +95,7 @@ class FixingArrangement:
     deltaU: float = field(init = False)
     def __post_init__(self):
         self.d_1 = self.buildup.layers[self.layer_penetrated].thickness
-        self.R_1 = self.buildup.layers[self.layer_penetrated].resistance
+        self.R_1 = self.buildup.layers[self.layer_penetrated].material.resistance
         self.n_f: float = 1/(self.spacing_Hor * self.spacing_Vert) # fixing density
 
 @dataclass
