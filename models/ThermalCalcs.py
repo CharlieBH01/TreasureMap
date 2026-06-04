@@ -1,4 +1,4 @@
-from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement, Facade
+from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement, Facade, Material
 
 def calcR_se(buildup: BuildUp) -> float:
     """
@@ -69,7 +69,7 @@ def calcR_centre(buildup: BuildUp) -> float:
     Returns:
         float: The calculated thermal resistance of the buildup in m²K/W.
     """
-    if buildup.backingType == "SFS":
+    if buildup.backingType == "SFS" and buildup.sfs is not None:
         return calcR_centre_SFS(buildup.sfs, buildup.R_T, buildup.R_si)
     else:
         return buildup.R_T + buildup.R_si + buildup.R_se
@@ -83,12 +83,12 @@ def calcR_centre_SFS(sfs: SFS, R_T: float, R_si: float) -> float:
     Returns:
         float: The calculated corrected thermal resistance in m²K/W.
     """
-    R_a = R_T + sfs.insul_resistance
+    R_a = R_T + sfs.insulation.material.resistance
     R_b: float = R_T + sfs.web_resistance
 
     h_R_max = sfs.Frac_insul/R_a + sfs.Frac_web/R_b
     R_max = 1/h_R_max
-    h_5 = sfs.Frac_insul/sfs.insul_resistance + sfs.Frac_web/sfs.web_resistance ### this only applies to C sections, for box sections, the fraction will be different and the void will be subtracted
+    h_5 = sfs.Frac_insul/sfs.insulation.material.resistance + sfs.Frac_web/sfs.web_resistance ### this only applies to C sections, for box sections, the fraction will be different and the void will be subtracted
     R_5 = 1/h_5
     R_min = R_5 + R_T - R_si  # BRE Digest 465: lower limit excludes Rsi
     p = calcp(sfs=sfs, R_min=R_min, R_max=R_max)
@@ -101,13 +101,13 @@ def calcp(sfs:SFS,  R_min: float, R_max:float) -> float:
     Returns:
         float: The calculated correction factor.
     """
-    if sfs.insulationDepth == 0.0: #Check if it is a warm frame wall, if so, the correction factor is 0.5 as per ISO 6946
+    if sfs.insulation.thickness == 0.0: #Check if it is a warm frame wall, if so, the correction factor is 0.5 as per ISO 6946
         p: float = 0.5
     else:
         if sfs.sectionVert.flangeWidth <= 50e-3:
-            p: float = 0.8*(R_min/R_max)+0.32 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(sfs.sectionVert.studDepth*1000/100)
+            p: float = 0.8*(R_min/R_max)+0.32 - 0.2*(600/(sfs.spacingHor*1000))-0.04*(sfs.sectionVert.depth*1000/100)
         else:
-            p: float = 0.8*(R_min/R_max)+0.24 - 0.2*(600/(sfs.studSpacingHor*1000))-0.04*(sfs.sectionVert.studDepth*1000/100)
+            p: float = 0.8*(R_min/R_max)+0.24 - 0.2*(600/(sfs.spacingHor*1000))-0.04*(sfs.sectionVert.depth*1000/100)
     return p
 
 def calcdeltaU_f(fixingArrangement: FixingArrangement) -> float:

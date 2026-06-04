@@ -1,6 +1,7 @@
 from deap import base, creator, tools, algorithms
 import models.ThermalCalcs as Thermal
-import models.Geometries2 as Geo
+import models.structural as Structural
+from models.Geometries2 import Profile_C, Layer, Material, SFS, BuildUp, Slab, Fixing, FixingArrangement, Bracket, BracketArrangement, Facade
 import RainscreenSFS
 import random
 import math
@@ -9,7 +10,7 @@ import math
 # CONFIG
 # ==========
 random.seed(42)  # for reproducibility
-N_VARS = 10  # number of design variables (e.g., panel dimensions, spacings, material indices)
+N_VARS = 8  # number of design variables (e.g., panel dimensions, spacings, material indices)
 POP_SIZE = 152
 N_GEN = 1000
 CXPB = 0.9   # crossover probability
@@ -20,9 +21,7 @@ ETA_MUT = 20 # Polynomial mutation distribution index
 
 # Variable bounds (min,max) per variable — replace with your real bounds
 BOUNDS = [
-    (0.10,0.20),#studDepth = 0.15
-    (0.001,0.01),#studGauge = 0.0015
-    (0.03,0.05),#flangeWidth = 0.04
+    (1,25), #Index of kinspan data
     (0,0.15),#insulationDepth = 0.150
     (1,6),#n_studs_hor = 3
     (0.1,0.6),#studSpacingHor=0.45
@@ -30,7 +29,7 @@ BOUNDS = [
     (0.5,0.7),#fixingSpacing_Vert = 0.6
     (0.65,0.85),#rainscreen_bracket_spacing_vert=0.750
     (0.5,0.7)#rainscreen_bracket_spacing_hor=0.600
-]
+    ]
 
 # ==========
 # PLACEHOLDERS you will implement
@@ -42,35 +41,58 @@ def evaluate(ind):
     Return a tuple of floats
     
     """
+    steel = Material(name="Steel", conductivity=50.0, E=205e9, density=7850.0)
+    profile = Structural.lookupSectionRow(int(ind[0]), steel)
     layer0thickness = 0.3
     layer1thickness = 0.0125
     layer2thickness = 0.05
     layer3thickness = 0.015
-    studDepth = ind[0]
-    studGauge = ind[1]
-    flangeWidth = ind[2]
-    insulationDepth = ind[3]
-    h_wall = 3.5
-    n_studs_hor = ind[4]
-    studSpacingHor=ind[5]
-    claddingType: str = "Ceramic Open Jointed Rainscreen"
-    backingType: str = "SFS"
-    L_slab=1.0
-    ThermalBridge=0.026
-    fixingConductivity=17.0
-    fixingDiameter=0.005
-    fixingSpacing_Hor = ind[6]
-    fixingSpacing_Vert = ind[7]
-    rainscreenBracketChi_b = 0.028
-    rainscreen_bracket_spacing_vert=ind[8]
-    rainscreen_bracket_spacing_hor=ind[9]
 
-    U_total = RainscreenSFS.U_total(layer0thickness, layer1thickness, layer2thickness, layer3thickness, studDepth, studGauge, flangeWidth, insulationDepth, h_wall, n_studs_hor, studSpacingHor, claddingType, backingType, L_slab, ThermalBridge, fixingConductivity, fixingDiameter, fixingSpacing_Hor, fixingSpacing_Vert, rainscreenBracketChi_b, rainscreen_bracket_spacing_vert, rainscreen_bracket_spacing_hor)
+    buildup = BuildUp(claddingType="Ceramic Open Jointed Rainscreen", backingType="SFS",
+        layers = [
+        Layer("insulation", position=0, thickness=layer0thickness, material=Material(name="insulation", conductivity=0.035)),
+        Layer("external sheathing", position=1, thickness=layer1thickness, material=Material(name="sheathing", conductivity=0.187)),
+        Layer("internal air cavity", position=2, thickness=layer2thickness, material=Material(name="air cavity", resistance=0.13)),
+        Layer("plasterboard", position=3, thickness=layer3thickness, material=Material(name="plasterboard", conductivity=0.25))
+    ])
+    mineralWool = Material(name="Mineral Wool", conductivity=0.035)
+    insulation: Layer = Layer(name="SFS Insulation", position=0, thickness=ind[1], material=mineralWool)
+    sfs = SFS(n_studs_hor=ind[3], h_wall=3.5, steel=steel, spacingHor=ind[3], sectionHor=profile, sectionVert=profile, insulation=insulation)
 
+    slab = Slab(
+        L_slab=1.0,
+        ThermalBridge=0.026,
+        h_wall=3.5,
+    )
+
+    fixing = Fixing(
+        conductivity=17.0,
+        diameter=0.005
+    )
+
+    fixingArrangement = FixingArrangement(
+        fixing=fixing,
+        spacing_Hor = ind[4],
+        spacing_Vert = ind[5],
+        layer_penetrated=0,
+        buildup=buildup
+    )
+    rainscreenBracket = Bracket()
+    rainscreenBracket.Chi_b = 0.028 # typical value for a bracket thermal bridge
+    rainscreenBracketArrangement = BracketArrangement(bracket=rainscreenBracket, spacing_bracket_vert=ind[6], spacing_bracket_hor=ind[7])
+    facade = Facade(
+        buildup=buildup,
+        slab=slab,
+        fixingArrangement=fixingArrangement,
+        bracketArrangement=rainscreenBracketArrangement,
+    )
+
+    U_total = RainscreenSFS.U_total(facade=facade)
+    I_Utilisation = Structural.calcUtilisation_SFS(sfs, buildup, windLoad=1500.0)
     # make it negative for minimisation:
     obj1 = -U_total
-
-    return (obj1,) #Ensure comma at the end for tuple (even if single objective)
+    obj2 = -I_Utilisation
+    return (obj1, obj2) #Ensure comma at the end for tuple (even if single objective)
 
 def is_feasible(ind):
     """
@@ -93,7 +115,7 @@ def repair(ind):
 # ==========
 
 # Multi-objective: The weights correspond to the objectives, set negative for minimisation
-creator.create("FitnessObjective", base.Fitness, weights=(1.0,))
+creator.create("FitnessObjective", base.Fitness, weights=(1.0, 1.0))
 creator.create("Individual", list, fitness=creator.FitnessObjective)
 
 toolbox = base.Toolbox()

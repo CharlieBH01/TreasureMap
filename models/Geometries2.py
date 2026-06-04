@@ -9,6 +9,7 @@ class Material:
     density: Optional[float] = None
     conductivity: Optional[float] = None
     resistance: Optional[float] = None
+    E: Optional[float] = None
 
 @dataclass
 class Layer:
@@ -46,33 +47,35 @@ class Slab:
 
 @dataclass
 class Profile_C:
-    studDepth : float
-    studGauge : float
-    flangeWidth : float
-    I_y : float = field(init = False)
+    depth      : float
+    gauge      : float
+    flangeWidth: float
+    mass_per_m : Optional[float] = None   # kg/m — computed from area × density in lookupSection()
+    I_y        : Optional[float] = None   # Ixx Effective (m⁴) — set by lookupSection()
 
 @dataclass
 class SFS:
-    insulationDepth: float
     n_studs_hor: int
     h_wall: float
-    
-    studSpacingHor: float
-    sectionHor: Profile_C # use | Profile_RHS
-    sectionVert: Profile_C # use | Profile_RHS
-    webConductivity: float = 50.0 # W/mK for steel
-    insulConductivity: float = 0.035 # W/mK for insulation
+    steel: Material
+    spacingHor: float
+    sectionHor: Profile_C
+    sectionVert: Profile_C
+    insulation: Optional[Layer] = None
+    spacingLoaded: Optional[float] = None  # loaded stud spacing for structural calcs (m); defaults to spacingHor
     def __post_init__(self):
+        if self.spacingLoaded is None:
+            self.spacingLoaded = self.spacingHor
         self.studSpacingVert = self.h_wall / (self.n_studs_hor + 1)
-        self.Frac_web_hor = self.sectionHor.studGauge / (self.h_wall / self.n_studs_hor)
-        self.Frac_web_vert = self.sectionVert.studGauge / self.studSpacingHor
+        self.Frac_web_hor = self.sectionHor.gauge / (self.h_wall / self.n_studs_hor)
+        self.Frac_web_vert = self.sectionVert.gauge / self.spacingHor
         self.Frac_web = self.Frac_web_hor + self.Frac_web_vert ## review this
         self.Frac_insul = 1 - self.Frac_web
-        self.web_resistance: float = self.sectionVert.studDepth/self.webConductivity # conductivity of steel is 50 W/mK
-        if self.insulationDepth != 0.0:
-            self.insul_resistance: float = self.insulationDepth/self.insulConductivity #Conductivity of insulation is 0.035 W/mK
+        self.web_resistance: float = self.sectionVert.depth/self.steel.conductivity
+        if self.insulation is not None and self.insulation.material.conductivity != 0 and self.insulation.thickness != 0:
+            self.insulation.resistance = self.insulation.thickness/self.insulation.material.conductivity
         else:
-            self.insul_resistance: float = 0.180
+            self.insulation.resistance = 0.180
 
 @dataclass
 class Fixing:
