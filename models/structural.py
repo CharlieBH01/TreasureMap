@@ -165,10 +165,15 @@ def calcI_req_SFS(sfs: SFS, buildup: BuildUp, windLoad: float) -> float:
 # Section selection
 # ---------------------------------------------------------------------------
 
+_KINGSPAN_DF: "pd.DataFrame | None" = None
+
 def _load_kingspan_data() -> pd.DataFrame:
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    csv_path = os.path.join(base, "data", "Kingspan_C_sections.csv")
-    return pd.read_csv(csv_path)
+    global _KINGSPAN_DF
+    if _KINGSPAN_DF is None:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        csv_path = os.path.join(base, "data", "Kingspan_C_sections.csv")
+        _KINGSPAN_DF = pd.read_csv(csv_path)
+    return _KINGSPAN_DF
 
 
 # ---------------------------------------------------------------------------

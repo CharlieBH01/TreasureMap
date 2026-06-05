@@ -10,6 +10,7 @@ class Material:
     conductivity: Optional[float] = None
     resistance: Optional[float] = None
     E: Optional[float] = None
+    CO2: Optional[float] = None
 
 @dataclass
 class Layer:
@@ -37,6 +38,7 @@ class BuildUp:
     U_centre: float = field(init = False)
     R_si: float = 0.13######## review this
     R_se: float = 0.13######## review this
+    EC: Optional[float] = None  # Embodied Carbon (kg CO2e); calculated in sustainability module
 
 @dataclass
 class Slab:
@@ -55,6 +57,7 @@ class Profile_C:
 
 @dataclass
 class SFS:
+    location:str
     n_studs_hor: int
     h_wall: float
     steel: Material
@@ -62,7 +65,9 @@ class SFS:
     sectionHor: Profile_C
     sectionVert: Profile_C
     insulation: Optional[Layer] = None
-    spacingLoaded: Optional[float] = None  # loaded stud spacing for structural calcs (m); defaults to spacingHor
+    spacingLoaded: Optional[float] = None # loaded stud spacing for structural calcs (m); defaults to spacingHor
+    EC: Optional[float] = None  # Embodied Carbon (kg CO2e); calculated in sustainability module
+    h_sfs: Optional[float] = None # height of the SFS, only required if location is infill
     def __post_init__(self):
         if self.spacingLoaded is None:
             self.spacingLoaded = self.spacingHor
@@ -76,6 +81,10 @@ class SFS:
             self.insulation.resistance = self.insulation.thickness/self.insulation.material.conductivity
         else:
             self.insulation.resistance = 0.180
+        if self.location == "oversail":
+            self.h_sfs = self.h_wall
+        elif self.location == "infill" and self.h_sfs is None:
+            raise ValueError("The SFS is currently an infill and requires you to set the height of the SFS!")
 
 @dataclass
 class Fixing:
