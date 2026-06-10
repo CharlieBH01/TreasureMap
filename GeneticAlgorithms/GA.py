@@ -7,6 +7,7 @@ import RainscreenSFS
 import random
 import math
 import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 import csv
 import os
 
@@ -14,10 +15,10 @@ import os
 # CONFIG
 # ==========
 N_VARS = 8  # number of design variables (e.g., panel dimensions, spacings, material indices)
-POP_SIZE = 100
-N_GEN = 500
-CXPB = 0.9   # crossover probability
-MUTPB = 0.15  # mutation probability
+POP_SIZE = 152
+N_GEN = 2000
+CXPB = 1.0   # crossover probability
+MUTPB = 0.1  # mutation probability
 TOURN_SIZE = 2
 ETA_CX = 5   # SBX crossover distribution index (lowered from 20 for more exploration)
 ETA_MUT = 5  # Polynomial mutation distribution index (lowered from 20 for more exploration)
@@ -208,14 +209,12 @@ toolbox.register("evaluate", evaluate_with_constraints)
 # ==========
 
 def run():
-
-    limits = [0.2, 1.0, 300]
-
+    multiprocessing.freeze_support()
     random.seed(42)
     if os.path.exists("ga_log.csv"):
         os.remove("ga_log.csv")
-    pool = multiprocessing.Pool()
-    toolbox.register("map", pool.map)
+    pool = ProcessPoolExecutor()
+    toolbox.register("map", lambda f, it: list(pool.map(f, it)))
 
     # Initial population
     pop = toolbox.population(n=POP_SIZE)
@@ -257,28 +256,34 @@ def run():
         for ind, fit in zip(invalid, fitnesses):
             ind.fitness.values = fit
 
-        # Select next population
-        pop = toolbox.select(pop + offspring, POP_SIZE)
-
-        # Progress logging: CSV every 10 generations (visualise.py reads this)
+        # Log before selection so dominated individuals are visible in the CSV
         if gen % 10 == 0:
-            front_size = len(tools.sortNondominated(pop, k=len(pop), first_front_only=True)[0])
-            print(f"Gen {gen}: Pareto front size = {front_size} / {len(pop)}")
+            combined = pop + offspring
+            front_size = len(tools.sortNondominated(combined, k=len(combined), first_front_only=True)[0])
+            print(f"Gen {gen}: Pareto front size = {front_size} / {len(combined)}")
             csv_path = "ga_log.csv"
             write_header = not os.path.exists(csv_path)
+            # Tag each individual with its Pareto rank in the combined pool
+            fronts = tools.sortNondominated(combined, k=len(combined))
+            rank_map = {}
+            for rank, front in enumerate(fronts, start=1):
+                for ind in front:
+                    rank_map[id(ind)] = rank
             with open(csv_path, "a", newline="") as f:
                 writer = csv.writer(f)
                 if write_header:
-                    writer.writerow(["gen"] + [f"x{i}" for i in range(N_VARS)] + ["U_total", "I_Util", "EC"])
-                for ind in pop:
-                    writer.writerow([gen] + list(ind) + [-v for v in ind.fitness.values])
+                    writer.writerow(["gen", "rank"] + [f"x{i}" for i in range(N_VARS)] + ["U_total", "I_Util", "EC"])
+                for ind in combined:
+                    writer.writerow([gen, rank_map[id(ind)]] + list(ind) + [-v for v in ind.fitness.values])
+
+        # Select next population
+        pop = toolbox.select(pop + offspring, POP_SIZE)
 
     # Extract Pareto front
     fronts = tools.sortNondominated(pop, k=len(pop), first_front_only=True)
     pareto_front = fronts[0]
 
-    pool.close()
-    pool.join()
+    pool.shutdown(wait=True)
 
     # Example: print or return
     print(f"Pareto front size: {len(pareto_front)}")

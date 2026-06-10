@@ -49,13 +49,21 @@ def plot_population_surface(ax, f1: np.ndarray, f2: np.ndarray, f3: np.ndarray) 
 
 def draw(gen: int, df: pd.DataFrame, ax, fig, xmin, xmax, ymin, ymax, zmin, zmax) -> None:
     subset = df[df["gen"] == gen]
-    # Drop penalised rows (penalty stored as 1e6 after negation in CSV)
-    subset = subset[subset["U_total"] < 1e5]
+    # Drop penalised rows — penalty appears as ±1e6; physical values are always small positive
+    subset = subset[
+        (subset["U_total"] > 0) & (subset["U_total"] < 10) &
+        (subset["I_Util"]  > 0) & (subset["I_Util"]  < 10) &
+        (subset["EC"]      > 0) & (subset["EC"]      < 1e5)
+    ].copy()
     f1 = subset["U_total"].to_numpy()
     f2 = subset["I_Util"].to_numpy()
     f3 = subset["EC"].to_numpy()
 
-    ranks = pareto_ranks(f1, f2, f3)
+    # Use pre-computed rank from GA if available, otherwise recompute
+    if "rank" in subset.columns:
+        ranks = subset["rank"].to_numpy()
+    else:
+        ranks = pareto_ranks(f1, f2, f3)
     mask_dom   = ranks != 1
     mask_front = ranks == 1
 
@@ -113,12 +121,15 @@ def main() -> None:
     ax_btn = fig.add_axes([0.80, 0.065, 0.12, 0.05])
     btn_reload = Button(ax_btn, "Reload CSV", color="0.85", hovercolor="0.7")
 
-    xmin = df["U_total"].min()
-    xmax = df["U_total"].max()
-    ymin = df["I_Util"].min()
-    ymax = df["I_Util"].max()
-    zmin = df["EC"].min()
-    zmax = df["EC"].max()
+    # Compute axis limits from feasible data only (exclude penalised rows ±1e6)
+    feas = df[
+        (df["U_total"] > 0) & (df["U_total"] < 10) &
+        (df["I_Util"]  > 0) & (df["I_Util"]  < 10) &
+        (df["EC"]      > 0) & (df["EC"]      < 1e5)
+    ]
+    xmin, xmax = feas["U_total"].min(), feas["U_total"].max()
+    ymin, ymax = feas["I_Util"].min(),  feas["I_Util"].max()
+    zmin, zmax = feas["EC"].min(),      feas["EC"].max()
 
     draw(gens[0], df, ax, fig, xmin, xmax, ymin, ymax, zmin, zmax)
 
@@ -128,7 +139,7 @@ def main() -> None:
 
 
     def on_reload(_):
-        nonlocal df, gens, step
+        nonlocal df, gens, step, xmin, xmax, ymin, ymax, zmin, zmax
         df = load(CSV_PATH)
         gens = sorted(df["gen"].unique())
         if len(gens) >= 2:
@@ -136,9 +147,18 @@ def main() -> None:
         slider.valmax = gens[-1]
         slider.valstep = step
         slider.ax.set_xlim(slider.valmin, slider.valmax)
+        # Recompute axis limits from fresh feasible data
+        feas = df[
+            (df["U_total"] > 0) & (df["U_total"] < 10) &
+            (df["I_Util"]  > 0) & (df["I_Util"]  < 10) &
+            (df["EC"]      > 0) & (df["EC"]      < 1e5)
+        ]
+        xmin, xmax = feas["U_total"].min(), feas["U_total"].max()
+        ymin, ymax = feas["I_Util"].min(),  feas["I_Util"].max()
+        zmin, zmax = feas["EC"].min(),      feas["EC"].max()
         # jump to latest generation on reload
         slider.set_val(gens[-1])
-        draw(int(slider.val), df, ax, fig)
+        draw(int(slider.val), df, ax, fig, xmin, xmax, ymin, ymax, zmin, zmax)
 
     slider.on_changed(on_change)
     btn_reload.on_clicked(on_reload)
