@@ -1,142 +1,133 @@
-from deap import base, creator, tools, algorithms
-import models.ThermalCalcs as Thermal
-import models.structural as Structural
-import models.sustainability as Sustainability
-from models.Geometries2 import Profile_C, Layer, Material, SFS, BuildUp, Slab, Fixing, FixingArrangement, Bracket, BracketArrangement, Facade
-import RainscreenSFS
-import random
-import math
-import multiprocessing
+"""Config-driven NSGA-II facade optimiser (DEAP).
+
+The optimiser knows nothing about facades beyond a numeric design vector: the
+variables are whichever parameters the FacadeConfig sets as ranges, decoded
+back to scalars and merged with the fixed values before each evaluation. The
+facade physics live in configurator.assembly / the calc modules.
+
+Sign convention: DEAP maximises, so evaluation returns each objective NEGATED;
+ga_log.csv stores the raw positive values (the writer flips the sign back).
+"""
+from dataclasses import dataclass
+from typing import Optional
 from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
+import random
 import csv
+import json
 import os
 
-# ==========
-# CONFIG
-# ==========
-N_VARS = 8  # number of design variables (e.g., panel dimensions, spacings, material indices)
-POP_SIZE = 152
-N_GEN = 2000
-CXPB = 1.0   # crossover probability
-MUTPB = 0.1  # mutation probability
-TOURN_SIZE = 2
-ETA_CX = 5   # SBX crossover distribution index (lowered from 20 for more exploration)
-ETA_MUT = 5  # Polynomial mutation distribution index (lowered from 20 for more exploration)
+from deap import base, creator, tools
 
-# Feasibility limits — solutions exceeding these are penalised
-LIMIT_U_TOTAL   = 0.2   # W/m²K  — max allowable U-value
-LIMIT_I_UTIL    = 0.9    # ratio  — structural failure above 1.0
-LIMIT_EC        = 300.0  # kgCO2e — max allowable embodied carbon
+import models.structural as Structural
+import models.sustainability as Sustainability
+import RainscreenSFS
+from configurator import constants as C
+from configurator.assembly import build_facade
+from configurator.config import FacadeConfig, Range
+from configurator.parameters import get_spec
 
-# Variable bounds (min,max) per variable — replace with your real bounds
-BOUNDS = [
-    (1,25), #Index of kinspan data              x0
-    (0,0.15),#insulationDepth                   x1
-    (1,6),#n_studs_hor                          x2
-    (0.1,0.6),#studSpacingHor                   x3
-    (0.3,1.5),#fixingSpacing_Hor                x4
-    (0.3,1.5),#fixingSpacing_Vert               x5
-    (0.3,1.5),#rainscreen_bracket_spacing_vert  x6
-    (0.3,1.5)#rainscreen_bracket_spacing_hor    x7
-    ]
+OBJECTIVE_NAMES = ["U_total", "I_Util", "EC"]
 
-# Discrete variable configuration
-INSULATION_VALUES = [0.05, 0.075, 0.10, 0.125, 0.15]  # manufacturer slab sizes (m)
-VAR_TYPES = ['int', 'discrete', 'int', 'continuous', 'continuous', 'continuous', 'continuous', 'continuous']
 
 # ==========
-# PLACEHOLDERS you will implement
+# Variable spec — derived from the config's ranged parameters
 # ==========
 
-def evaluate(ind):
-    """
-    Compute ALL objectives for a given individual.
-    Return a tuple of floats
-    
-    """
-    steel = Material(name="Steel", conductivity=50.0, E=205e9, density=7850.0, CO2=2.91)  # 2.91 kgCO2e/kg (A1-3, cold-rolled galvanised steel)
-    profile = Structural.lookupSectionRow(int(ind[0]), steel)
-    
-    buildup = BuildUp(claddingType="Ceramic Open Jointed Rainscreen", backingType="SFS",
-        layers = [
-        Layer("insulation", position=0, thickness=0.3, material=Material(name="insulation", conductivity=0.035)),
-        Layer("external sheathing", position=1, thickness=0.0125, material=Material(name="sheathing", conductivity=0.187)),
-        Layer("internal air cavity", position=2, thickness=0.05, material=Material(name="air cavity", resistance=0.13)),
-        Layer("plasterboard", position=3, thickness=0.015, material=Material(name="plasterboard", conductivity=0.25))
-    ])
-    mineralWool = Material(name="Mineral Wool", conductivity=0.035)
-    insulation: Layer = Layer(name="SFS Insulation", position=0, thickness=ind[1], material=mineralWool)
-    sfs = SFS(location="oversail", n_studs_hor=int(ind[2]), h_wall=3.5, steel=steel, spacingHor=ind[3], sectionHor=profile, sectionVert=profile, insulation=insulation)
-    buildup.sfs = sfs
+@dataclass(frozen=True)
+class VarSpec:
+    key: str
+    vtype: str                       # 'int' | 'discrete' | 'continuous'
+    lo: float
+    hi: float
+    choices: Optional[tuple] = None  # discrete value set
 
-    slab = Slab(
-        L_slab=1.0,
-        ThermalBridge=0.026,
-        h_wall=3.5,
-    )
 
-    fixing = Fixing(
-        conductivity=17.0,
-        diameter=0.005
-    )
+def build_variable_spec(config: FacadeConfig) -> list[VarSpec]:
+    """One VarSpec per ranged parameter, in registry order."""
+    varspec = []
+    for key in config.ranged_keys():
+        spec = get_spec(key)
+        rng: Range = config.values[key]
+        if spec.vtype == "discrete":
+            choices = tuple(rng.set) if rng.set else spec.choices
+            varspec.append(VarSpec(key, "discrete", min(choices), max(choices), choices))
+        else:
+            varspec.append(VarSpec(key, spec.vtype, rng.lo, rng.hi))
+    return varspec
 
-    fixingArrangement = FixingArrangement(
-        fixing=fixing,
-        spacing_Hor = ind[4],
-        spacing_Vert = ind[5],
-        layer_penetrated=0,
-        buildup=buildup
-    )
-    rainscreenBracket = Bracket()
-    rainscreenBracket.Chi_b = 0.028 # typical value for a bracket thermal bridge
-    rainscreenBracketArrangement = BracketArrangement(bracket=rainscreenBracket, spacing_bracket_vert=ind[6], spacing_bracket_hor=ind[7])
-    facade = Facade(
-        buildup=buildup,
-        slab=slab,
-        fixingArrangement=fixingArrangement,
-        bracketArrangement=rainscreenBracketArrangement,
-    )
-    EC = Sustainability.calcEC_Facade(facade)
-    U_total = RainscreenSFS.U_total(facade=facade)
-    I_Utilisation = Structural.calcUtilisation_SFS(sfs, buildup, windLoad=1500.0)
-    # Negate all three objectives (DEAP maximises → minimise U, I_Util, EC)
-    obj1 = -U_total
-    obj2 = -I_Utilisation
-    obj3 = -EC
-    return (obj1, obj2, obj3)
 
-def is_feasible(ind):
-    """
-    Return True/False to indicate constraint satisfaction
-    """
-    return True  #Always returning true (Placeholder)
+def decode(ind, varspec: list[VarSpec]) -> dict:
+    """Design vector -> {param_key: properly-typed scalar}."""
+    values = {}
+    for x, v in zip(ind, varspec):
+        if v.vtype == "int":
+            values[v.key] = int(round(x))
+        elif v.vtype == "discrete":
+            values[v.key] = min(v.choices, key=lambda c: abs(c - x))
+        else:
+            values[v.key] = float(x)
+    return values
 
-def repair(ind):
-    """
-    Enforce feasibility by projection or correction.
-    Called after crossover/mutation and before evaluation.
-    """
-    for i, (lo, hi) in enumerate(BOUNDS):
-        ind[i] = min(max(ind[i], lo), hi)
-    # Snap discrete/integer genes that SBX crossover may have interpolated
-    ind[0] = float(round(ind[0]))
-    ind[1] = min(INSULATION_VALUES, key=lambda v: abs(v - ind[1]))
-    ind[2] = float(round(ind[2]))
+
+# ==========
+# Evaluation — runs in worker processes
+# ==========
+# The fixed values and varspec reach workers via the pool initializer (module
+# globals), keeping _evaluate_individual a picklable top-level function under
+# Windows spawn.
+
+_WORKER_FIXED: Optional[dict] = None
+_WORKER_VARSPEC: Optional[list] = None
+
+
+def _init_worker(fixed_values: dict, varspec: list):
+    global _WORKER_FIXED, _WORKER_VARSPEC
+    _WORKER_FIXED = fixed_values
+    _WORKER_VARSPEC = varspec
+
+
+def _evaluate_individual(ind):
+    values = {**_WORKER_FIXED, **decode(ind, _WORKER_VARSPEC)}
+    facade, sfs, buildup = build_facade(values)
+    # float() casts strip numpy scalar types so results stay JSON serializable
+    EC = float(Sustainability.calcEC_Facade(facade))
+    U_total = float(RainscreenSFS.U_total(facade=facade))
+    I_Util = float(Structural.calcUtilisation_SFS(sfs, buildup, windLoad=values["wind_load"]))
+    if U_total > C.LIMIT_U_TOTAL or I_Util > C.LIMIT_I_UTIL or EC > C.LIMIT_EC:
+        return (C.PENALTY, C.PENALTY, C.PENALTY)
+    return (-U_total, -I_Util, -EC)
+
+
+# ==========
+# Genetic operators — generic over the variable spec
+# ==========
+
+def repair(ind, varspec: list[VarSpec]):
+    """Clamp genes into bounds and snap int/discrete genes that SBX crossover
+    may have interpolated continuously."""
+    for i, v in enumerate(varspec):
+        x = min(max(ind[i], v.lo), v.hi)
+        if v.vtype == "int":
+            x = float(round(x))
+        elif v.vtype == "discrete":
+            x = min(v.choices, key=lambda c: abs(c - x))
+        ind[i] = x
     return ind
 
 
-def mutMixed(individual, indpb, eta):
-    """Custom mutator: integer snap for indices 0,2; discrete choice for index 1;
+def mutMixed(individual, indpb, eta, varspec: list[VarSpec]):
+    """Per-gene mutation: resample int genes, re-pick discrete genes,
     polynomial bounded mutation for continuous genes."""
-    for i, vtype in enumerate(VAR_TYPES):
+    for i, v in enumerate(varspec):
         if random.random() >= indpb:
             continue
-        lo, hi = BOUNDS[i]
-        if vtype == 'int':
-            individual[i] = float(random.randint(int(lo), int(hi)))
-        elif vtype == 'discrete':
-            individual[i] = random.choice(INSULATION_VALUES)
+        if v.vtype == "int":
+            individual[i] = float(random.randint(int(v.lo), int(v.hi)))
+        elif v.vtype == "discrete":
+            individual[i] = random.choice(v.choices)
         else:
+            lo, hi = v.lo, v.hi
             x = individual[i]
             delta1 = (x - lo) / (hi - lo)
             delta2 = (hi - x) / (hi - lo)
@@ -154,74 +145,100 @@ def mutMixed(individual, indpb, eta):
     return (individual,)
 
 
+def _init_var(v: VarSpec) -> float:
+    if v.vtype == "int":
+        return float(random.randint(int(v.lo), int(v.hi)))
+    elif v.vtype == "discrete":
+        return random.choice(v.choices)
+    return random.uniform(v.lo, v.hi)
+
+
 # ==========
 # DEAP setup
 # ==========
+# Guarded: under Django the process is long-lived and run() may be called more
+# than once; creator.create raises on re-registration.
 
-# Multi-objective: The weights correspond to the objectives, set negative for minimisation
-creator.create("FitnessObjective", base.Fitness, weights=(1.0, 1.0, 1.0))
-creator.create("Individual", list, fitness=creator.FitnessObjective)
+if not hasattr(creator, "FitnessObjective"):
+    creator.create("FitnessObjective", base.Fitness, weights=(1.0, 1.0, 1.0))
+if not hasattr(creator, "Individual"):
+    creator.create("Individual", list, fitness=creator.FitnessObjective)
 
-toolbox = base.Toolbox()
 
-# Initialise variables within bounds, respecting discrete types
-def init_var(i):
-    lo, hi = BOUNDS[i]
-    vtype = VAR_TYPES[i]
-    if vtype == 'int':
-        return float(random.randint(int(lo), int(hi)))
-    elif vtype == 'discrete':
-        return random.choice(INSULATION_VALUES)
-    else:
-        return random.uniform(lo, hi)
+def make_toolbox(varspec: list[VarSpec]) -> base.Toolbox:
+    toolbox = base.Toolbox()
 
-def init_ind():
-    return creator.Individual([init_var(i) for i in range(N_VARS)])
+    def init_ind():
+        return creator.Individual([_init_var(v) for v in varspec])
 
-toolbox.register("individual", init_ind)
-toolbox.register("population", tools.initRepeat, list, toolbox.individual)
+    toolbox.register("individual", init_ind)
+    toolbox.register("population", tools.initRepeat, list, toolbox.individual)
+    toolbox.register("mate", tools.cxSimulatedBinaryBounded,
+                     low=[v.lo for v in varspec],
+                     up=[v.hi for v in varspec],
+                     eta=C.ETA_CX)
+    toolbox.register("mutate", mutMixed, indpb=1.0 / len(varspec), eta=C.ETA_MUT,
+                     varspec=varspec)
+    toolbox.register("select", tools.selNSGA2)
+    toolbox.register("evaluate", _evaluate_individual)
+    return toolbox
 
-# Operators
-toolbox.register("mate", tools.cxSimulatedBinaryBounded,
-                low=[b[0] for b in BOUNDS],
-                up=[b[1] for b in BOUNDS],
-                eta=ETA_CX)
-
-toolbox.register("mutate", mutMixed, indpb=1.0 / N_VARS, eta=ETA_MUT)
-
-toolbox.register("select", tools.selNSGA2)
-
-# Evaluation with feasibility handling
-def evaluate_with_constraints(ind):
-    ind = repair(ind)
-    result = evaluate(ind)       # returns (-U_total, -I_Util, -EC)
-    U_total  = -result[0]        # recover raw positive values
-    I_Util   = -result[1]
-    EC       = -result[2]
-    if U_total > LIMIT_U_TOTAL or I_Util > LIMIT_I_UTIL or EC > LIMIT_EC:
-        return (-1e6, -1e6, -1e6)   # very bad fitness (DEAP maximises)
-    return result
-
-toolbox.register("evaluate", evaluate_with_constraints)
 
 # ==========
 # MAIN LOOP
 # ==========
 
-def run():
+def run(config: Optional[FacadeConfig] = None, log_path: str = "ga_log.csv",
+        progress=None) -> dict:
+    """Run the NSGA-II optimisation for the config's ranged parameters.
+
+    config: defaults to the historic 8-variable optimisation.
+    progress: optional callback(gen, n_gen, front_size).
+    Returns a structured result dict (variables, fixed values, Pareto front).
+    """
     multiprocessing.freeze_support()
-    random.seed(42)
-    if os.path.exists("ga_log.csv"):
-        os.remove("ga_log.csv")
-    pool = ProcessPoolExecutor()
+    if config is None:
+        config = FacadeConfig.default_ga_config()
+
+    varspec = build_variable_spec(config)
+    if not varspec:
+        raise ValueError(
+            "No ranged parameters — nothing to optimise. "
+            "Use configurator.calculator.calculate_characteristics instead."
+        )
+    fixed_values = config.fixed_values()
+
+    seed = config.ga.get("seed", C.SEED)
+    n_gen = config.ga.get("n_gen", C.N_GEN)
+    pop_size = config.ga.get("pop_size", C.POP_SIZE)
+    pop_size = max(4, (pop_size + 3) // 4 * 4)  # selTournamentDCD needs a multiple of 4
+    log_every = config.ga.get("log_every", 10)
+    random.seed(seed)
+
+    # Serial paths (init/repair/logging) use the same globals as the workers
+    _init_worker(fixed_values, varspec)
+    toolbox = make_toolbox(varspec)
+
+    if os.path.exists(log_path):
+        os.remove(log_path)
+    meta_path = os.path.splitext(log_path)[0] + ".meta.json"
+    with open(meta_path, "w") as f:
+        json.dump({
+            "variables": [v.key for v in varspec],
+            "fixed_values": fixed_values,
+            "objectives": OBJECTIVE_NAMES,
+            "seed": seed, "pop_size": pop_size, "n_gen": n_gen,
+        }, f, indent=2)
+
+    pool = ProcessPoolExecutor(initializer=_init_worker,
+                               initargs=(fixed_values, varspec))
     toolbox.register("map", lambda f, it: list(pool.map(f, it)))
 
     # Initial population
-    pop = toolbox.population(n=POP_SIZE)
+    pop = toolbox.population(n=pop_size)
     for ind in pop:
-        repair(ind)
+        repair(ind, varspec)
 
-    # Evaluate initial population
     fitnesses = list(toolbox.map(toolbox.evaluate, pop))
     for ind, fit in zip(pop, fitnesses):
         ind.fitness.values = fit
@@ -229,68 +246,87 @@ def run():
     # The crowding-distance sorting must be applied before the main loop
     pop = toolbox.select(pop, len(pop))
 
-    for gen in range(1, N_GEN + 1):
+    for gen in range(1, n_gen + 1):
         # Variation
         offspring = tools.selTournamentDCD(pop, len(pop))
         offspring = [toolbox.clone(ind) for ind in offspring]
 
-        # Apply crossover and mutation
         for i in range(0, len(offspring), 2):
-            if random.random() < CXPB and i + 1 < len(offspring):
+            if random.random() < C.CXPB and i + 1 < len(offspring):
                 toolbox.mate(offspring[i], offspring[i + 1])
             toolbox.mutate(offspring[i])
             toolbox.mutate(offspring[i + 1] if i + 1 < len(offspring) else offspring[i])
-            repair(offspring[i])
+            repair(offspring[i], varspec)
             if i + 1 < len(offspring):
-                repair(offspring[i + 1])
+                repair(offspring[i + 1], varspec)
 
-            # Invalidate fitness
             del offspring[i].fitness.values
             if i + 1 < len(offspring):
                 del offspring[i + 1].fitness.values
 
-
-        # Evaluate invalid individuals
         invalid = [ind for ind in offspring if not ind.fitness.valid]
         fitnesses = toolbox.map(toolbox.evaluate, invalid)
         for ind, fit in zip(invalid, fitnesses):
             ind.fitness.values = fit
 
         # Log before selection so dominated individuals are visible in the CSV
-        if gen % 10 == 0:
+        if gen % log_every == 0:
             combined = pop + offspring
-            front_size = len(tools.sortNondominated(combined, k=len(combined), first_front_only=True)[0])
-            print(f"Gen {gen}: Pareto front size = {front_size} / {len(combined)}")
-            csv_path = "ga_log.csv"
-            write_header = not os.path.exists(csv_path)
-            # Tag each individual with its Pareto rank in the combined pool
             fronts = tools.sortNondominated(combined, k=len(combined))
+            front_size = len(fronts[0])
+            print(f"Gen {gen}: Pareto front size = {front_size} / {len(combined)}")
+            if progress is not None:
+                progress(gen, n_gen, front_size)
             rank_map = {}
             for rank, front in enumerate(fronts, start=1):
                 for ind in front:
                     rank_map[id(ind)] = rank
-            with open(csv_path, "a", newline="") as f:
+            write_header = not os.path.exists(log_path)
+            with open(log_path, "a", newline="") as f:
                 writer = csv.writer(f)
                 if write_header:
-                    writer.writerow(["gen", "rank"] + [f"x{i}" for i in range(N_VARS)] + ["U_total", "I_Util", "EC"])
+                    writer.writerow(["gen", "rank"] + [v.key for v in varspec]
+                                    + OBJECTIVE_NAMES)
                 for ind in combined:
-                    writer.writerow([gen, rank_map[id(ind)]] + list(ind) + [-v for v in ind.fitness.values])
+                    dec = decode(ind, varspec)
+                    writer.writerow([gen, rank_map[id(ind)]]
+                                    + [dec[v.key] for v in varspec]
+                                    + [-v for v in ind.fitness.values])
 
-        # Select next population
-        pop = toolbox.select(pop + offspring, POP_SIZE)
-
-    # Extract Pareto front
-    fronts = tools.sortNondominated(pop, k=len(pop), first_front_only=True)
-    pareto_front = fronts[0]
+        pop = toolbox.select(pop + offspring, pop_size)
 
     pool.shutdown(wait=True)
 
-    # Example: print or return
-    print(f"Pareto front size: {len(pareto_front)}")
-    for i, ind in enumerate(pareto_front[:10]):  # show first 10
-        print(f"[{i}] fitness={ind.fitness.values}, x={list(map(lambda v: round(v,3), ind))}")
+    # Extract the Pareto front, excluding penalty-sentinel (infeasible) designs
+    pareto_front = tools.sortNondominated(pop, k=len(pop), first_front_only=True)[0]
+    pareto = []
+    n_infeasible = 0
+    for ind in pareto_front:
+        objs = [-v for v in ind.fitness.values]
+        if any(o >= 1e5 for o in objs):
+            n_infeasible += 1
+            continue
+        pareto.append({
+            "variables": decode(ind, varspec),
+            "objectives": dict(zip(OBJECTIVE_NAMES, objs)),
+        })
+    pareto.sort(key=lambda d: d["objectives"]["U_total"])
 
-    return pareto_front, pop
+    print(f"Pareto front size: {len(pareto)} feasible ({n_infeasible} infeasible excluded)")
+    for i, d in enumerate(pareto[:10]):
+        print(f"[{i}] objectives={d['objectives']}, x={d['variables']}")
+
+    return {
+        "status": "optimised",
+        "variables": [v.key for v in varspec],
+        "fixed_values": fixed_values,
+        "pareto": pareto,
+        "n_infeasible": n_infeasible,
+        "n_gen": n_gen,
+        "pop_size": pop_size,
+        "seed": seed,
+        "log_path": os.path.abspath(log_path),
+    }
 
 
 if __name__ == "__main__":
