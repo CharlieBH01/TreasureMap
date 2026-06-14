@@ -21,8 +21,9 @@ def build_facade(values: dict) -> tuple[Facade, SFS, BuildUp]:
     steel = Material(
         name="Steel",
         conductivity=values["steel_conductivity"],
-        E=values["steel_E"],
-        density=values["steel_density"],
+        # Standard structural steel — not user-configurable
+        E=205e9,
+        density=7850.0,
         CO2=values["steel_CO2"],
     )
     profile = Structural.lookupSectionRow(int(values["section_row"]), steel)
@@ -47,9 +48,11 @@ def build_facade(values: dict) -> tuple[Facade, SFS, BuildUp]:
     mineralWool = Material(name="Mineral Wool", conductivity=values["sfs_insulation_conductivity"])
     insulation = Layer(name="SFS Insulation", position=0,
                        thickness=values["sfs_insulation_depth"], material=mineralWool)
+    # Oversailing walls are driven by stud spacing, infill walls by stud count;
+    # SFS.__post_init__ derives the other from whichever is given.
+    location = values["sfs_location"]
     sfs = SFS(
-        location=values["sfs_location"],
-        n_studs_hor=int(values["n_studs_hor"]),
+        location=location,
         h_wall=values["wall_height"],
         steel=steel,
         spacingHor=values["sfs_spacing_hor"],
@@ -57,6 +60,8 @@ def build_facade(values: dict) -> tuple[Facade, SFS, BuildUp]:
         sectionVert=profile,
         insulation=insulation,
         h_sfs=values.get("sfs_h_sfs"),
+        n_studs_hor=int(values["n_studs_hor"]) if location == "infill" else None,
+        studSpacingVert=values["stud_spacing_vert"] if location == "oversail" else None,
     )
     buildup.sfs = sfs
 
@@ -74,7 +79,9 @@ def build_facade(values: dict) -> tuple[Facade, SFS, BuildUp]:
         fixing=fixing,
         spacing_Hor=values["fixing_spacing_hor"],
         spacing_Vert=values["fixing_spacing_vert"],
-        layer_penetrated=int(values["fixing_layer_penetrated"]),
+        # Always penetrates the external insulation layer — engineering
+        # decision, not user-configurable.
+        layer_penetrated=0,
         buildup=buildup,
     )
 

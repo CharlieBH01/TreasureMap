@@ -14,15 +14,35 @@ DEBUG = True
 ALLOWED_HOSTS = ["*"]
 
 INSTALLED_APPS = [
+    "django.contrib.staticfiles",
     "configurator_api",
+    "frontend",
 ]
 
+# NOTE: CsrfViewMiddleware is intentionally absent — the frontend's fetch()
+# POSTs send no CSRF token. Adding it later requires updating the JS in
+# frontend/static/frontend/js/api.js to pass the token.
 MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
 ]
 
 ROOT_URLCONF = "backend.urls"
 WSGI_APPLICATION = "backend.wsgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+            ],
+        },
+    },
+]
+
+STATIC_URL = "static/"
 
 # No models yet, but Django requires a database config to boot
 DATABASES = {

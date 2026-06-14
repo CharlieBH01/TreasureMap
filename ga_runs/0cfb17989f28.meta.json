@@ -1,0 +1,53 @@
+{
+  "variables": [
+    "section_row",
+    "sfs_insulation_depth"
+  ],
+  "fixed_values": {
+    "stud_spacing_vert": 0.875,
+    "sfs_spacing_hor": 0.4,
+    "fixing_spacing_hor": 0.6,
+    "fixing_spacing_vert": 0.6,
+    "bracket_spacing_vert": 0.6,
+    "bracket_spacing_hor": 0.6,
+    "wall_height": 3.5,
+    "wind_load": 1500.0,
+    "slab_L": 1.0,
+    "slab_thermal_bridge": 0.026,
+    "fixing_conductivity": 17.0,
+    "fixing_diameter": 0.005,
+    "bracket_chi_b": 0.028,
+    "steel_conductivity": 50.0,
+    "steel_CO2": 2.91,
+    "sfs_insulation_conductivity": 0.035,
+    "bu_insul_thickness": 0.3,
+    "bu_insul_cond": 0.035,
+    "bu_sheath_thickness": 0.0125,
+    "bu_sheath_cond": 0.187,
+    "bu_aircav_thickness": 0.05,
+    "bu_aircav_resistance": 0.13,
+    "bu_plaster_thickness": 0.015,
+    "bu_plaster_cond": 0.25,
+    "r_si": 0.13,
+    "r_se": 0.13,
+    "cladding_type": "Ceramic Open Jointed Rainscreen",
+    "backing_type": "SFS",
+    "sfs_location": "oversail",
+    "n_studs_hor": 3,
+    "sfs_h_sfs": null,
+    "match_insulation_to_section": false
+  },
+  "objectives": [
+    "U_total",
+    "I_Util",
+    "EC"
+  ],
+  "targets": {
+    "U_total": 0.2,
+    "I_Util": 0.9,
+    "EC": 300
+  },
+  "seed": 42,
+  "pop_size": 48,
+  "n_gen": 100
+}

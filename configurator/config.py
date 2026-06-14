@@ -5,8 +5,11 @@ a Fixed or Range); keys missing from user input are filled from the registry
 defaults. JSON wire format (what Django receives):
 
     { "values": { "sfs_spacing_hor": {"type": "fixed", "value": 0.3},
-                  "section_row":     {"type": "range", "lo": 1, "hi": 25} },
+                  "section_row":     {"type": "range", "set": [14, 15, 16, 17]} },
       "ga": {"n_gen": 500, "seed": 42} }
+
+(section_row is discrete: the frontend turns a depth range into the matching
+set of catalogue rows.)
 """
 from dataclasses import dataclass, field
 from typing import Optional, Union
@@ -78,10 +81,14 @@ def _parse_param_value(spec, payload) -> ParamValue:
     raise ConfigError(f"'{spec.key}': entry 'type' must be 'fixed' or 'range', got {ptype!r}")
 
 
+TARGET_KEYS = ("U_total", "I_Util", "EC")
+
+
 @dataclass
 class FacadeConfig:
     values: dict[str, ParamValue]            # always complete
     ga: dict = field(default_factory=dict)   # n_gen / pop_size / seed overrides
+    targets: dict = field(default_factory=dict)  # U_total / I_Util / EC limit overrides
 
     # ----- constructors ------------------------------------------------------
     @classmethod
@@ -124,8 +131,23 @@ class FacadeConfig:
             if not isinstance(v, int) or v <= 0:
                 raise ConfigError(f"GA option '{k}' must be a positive integer")
         cfg.ga = ga
+        targets = payload.get("targets", {})
+        if not isinstance(targets, dict):
+            raise ConfigError("'targets' must be an object")
+        for k, v in targets.items():
+            if k not in TARGET_KEYS:
+                raise ConfigError(f"Unknown target '{k}'. Known targets: {TARGET_KEYS}")
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
+                raise ConfigError(f"Target '{k}' must be a positive number")
+        cfg.targets = targets
         cls._cross_validate(cfg)
         return cfg
+
+    def resolved_targets(self) -> dict:
+        """User-supplied targets merged onto the default limits."""
+        from configurator import constants as C
+        defaults = {"U_total": C.LIMIT_U_TOTAL, "I_Util": C.LIMIT_I_UTIL, "EC": C.LIMIT_EC}
+        return {**defaults, **self.targets}
 
     @staticmethod
     def _cross_validate(cfg: "FacadeConfig") -> None:
@@ -134,6 +156,30 @@ class FacadeConfig:
         if isinstance(loc, Fixed) and loc.value == "infill":
             if not isinstance(h_sfs, Fixed) or h_sfs.value is None:
                 raise ConfigError("'sfs_h_sfs' is required when sfs_location is 'infill'")
+        # Insulation cannot be deeper than the stud. Both-fixed case checked
+        # here; ranged combinations are narrowed/repaired by the GA varspec.
+        section = cfg.values.get("section_row")
+        insulation = cfg.values.get("sfs_insulation_depth")
+        match = cfg.values.get("match_insulation_to_section")
+        if isinstance(match, Fixed) and match.value:
+            # Matching derives insulation from each candidate profile — it only
+            # makes sense while the section is being searched
+            if isinstance(section, Fixed):
+                raise ConfigError(
+                    "'match_insulation_to_section' requires 'section_row' to be a range")
+            if isinstance(insulation, Range):
+                raise ConfigError(
+                    "'sfs_insulation_depth' cannot be a range while "
+                    "'match_insulation_to_section' is on — it is derived from the profile")
+            return
+        if isinstance(section, Fixed) and isinstance(insulation, Fixed):
+            from configurator.sections import DEPTH_M_BY_ROW
+            depth = DEPTH_M_BY_ROW[int(section.value)]
+            if insulation.value > depth:
+                raise ConfigError(
+                    f"'sfs_insulation_depth' ({insulation.value} m) exceeds the "
+                    f"selected section depth ({depth} m)"
+                )
 
     # ----- derived views -----------------------------------------------------
     def ranged_keys(self) -> list[str]:

@@ -5,13 +5,16 @@ this registry (GET /api/parameters/), FacadeConfig validates against it, and
 the GA derives its variable spec from whichever parameters the user set as a
 range. Defaults reproduce the values previously hardcoded in GA.evaluate().
 
-The first eight entries are the historic GA design variables x0..x7 — keep
-their order, so default_ga_config() reproduces the original optimisation.
+The first eight entries are the default GA design variables — keep their
+order; default_ga_config() ranges exactly these. (Historic note: slot 2 was
+n_studs_hor; oversailing walls are now specified by stud spacing instead, so
+the seeded historic run is no longer bit-reproducible.)
 """
 from dataclasses import dataclass, field
 from typing import Optional
 
 from models.structural import _CLADDING_500, _CLADDING_360
+from configurator.sections import SECTION_ROWS, SECTION_LABELS
 
 
 @dataclass(frozen=True)
@@ -24,33 +27,50 @@ class ParamSpec:
     lo: Optional[float] = None
     hi: Optional[float] = None
     choices: Optional[tuple] = None  # discrete numeric set OR categorical strings
+    choice_labels: Optional[tuple] = None  # display labels parallel to choices
     rangeable: bool = True           # categorical -> False
     optional: bool = False           # value may be None (e.g. sfs_h_sfs when oversail)
+    step: Optional[float] = None     # manufacturer's grid step for a continuous param;
+                                     # makes it enumerable + lets the GA snap out near-dups
     group: str = "general"
 
 
 CLADDING_TYPES = tuple(sorted(_CLADDING_500 | _CLADDING_360))
-INSULATION_VALUES = (0.05, 0.075, 0.10, 0.125, 0.15)  # manufacturer slab sizes (m)
+# 50–300 mm in 5 mm increments (i/1000 gives doubles identical to JSON-parsed
+# values, so discrete membership validation stays exact). The upper end exists
+# so insulation matched to the deepest profiles (up to 300 mm) validates; the
+# UI live-caps the input to the selected section's depth.
+INSULATION_VALUES = tuple(i / 1000 for i in range(50, 305, 5))
 
 PARAMETERS: list[ParamSpec] = [
-    # --- Historic GA design variables (x0..x7 — order matters) ---------------
-    ParamSpec("section_row", "Kingspan C-section (catalogue row)", "int", 12, "-",
-              lo=1, hi=25, group="sfs"),
-    ParamSpec("sfs_insulation_depth", "SFS insulation depth", "discrete", 0.10, "m",
+    # --- GA design variables (first 8 — order matters for default_ga_config) -
+    # Fixed mode: pick an actual catalogue profile (depth × flange × gauge).
+    # Range mode: the user enters a depth range; the frontend converts it to
+    # the set of catalogue rows whose depth falls inside it.
+    ParamSpec("section_row", "Kingspan C-section (d × fw × g, mm)", "discrete", 12, "-",
+              lo=min(SECTION_ROWS), hi=max(SECTION_ROWS),
+              choices=SECTION_ROWS, choice_labels=SECTION_LABELS, group="sfs"),
+    ParamSpec("sfs_insulation_depth", "SFS insulation depth (5 mm steps)", "discrete", 0.10, "m",
               lo=min(INSULATION_VALUES), hi=max(INSULATION_VALUES),
               choices=INSULATION_VALUES, group="sfs"),
-    ParamSpec("n_studs_hor", "Number of horizontal studs", "int", 3, "-",
-              lo=1, hi=6, group="sfs"),
+    # Oversailing walls are specified by stud spacing (this param); infill
+    # walls by stud count (n_studs_hor, further down). Default 0.875 m
+    # reproduces the historic 3-stud / 3.5 m wall exactly.
+    # Spacings carry a 5 mm manufacturer's step: it makes them enumerable for the
+    # brute-force path and lets the GA snap genes to the grid so near-duplicates
+    # collapse (see GA.repair / dedup_population).
+    ParamSpec("stud_spacing_vert", "Horizontal stud spacing (vertical)", "continuous", 0.875, "m",
+              lo=0.3, hi=2.0, step=0.005, group="sfs"),
     ParamSpec("sfs_spacing_hor", "SFS stud spacing (horizontal)", "continuous", 0.4, "m",
-              lo=0.1, hi=0.6, group="sfs"),
+              lo=0.1, hi=0.6, step=0.005, group="sfs"),
     ParamSpec("fixing_spacing_hor", "Cladding fixing spacing (horizontal)", "continuous", 0.6, "m",
-              lo=0.3, hi=1.5, group="fixings"),
+              lo=0.3, hi=1.5, step=0.005, group="fixings"),
     ParamSpec("fixing_spacing_vert", "Cladding fixing spacing (vertical)", "continuous", 0.6, "m",
-              lo=0.3, hi=1.5, group="fixings"),
+              lo=0.3, hi=1.5, step=0.005, group="fixings"),
     ParamSpec("bracket_spacing_vert", "Rainscreen bracket spacing (vertical)", "continuous", 0.6, "m",
-              lo=0.3, hi=1.5, group="brackets"),
+              lo=0.3, hi=1.5, step=0.005, group="brackets"),
     ParamSpec("bracket_spacing_hor", "Rainscreen bracket spacing (horizontal)", "continuous", 0.6, "m",
-              lo=0.3, hi=1.5, group="brackets"),
+              lo=0.3, hi=1.5, step=0.005, group="brackets"),
 
     # --- Geometry & loading (previously hardcoded in GA.evaluate) ------------
     ParamSpec("wall_height", "Wall height (storey)", "continuous", 3.5, "m",
@@ -69,20 +89,16 @@ PARAMETERS: list[ParamSpec] = [
               lo=0.1, hi=100.0, group="fixings"),
     ParamSpec("fixing_diameter", "Fixing diameter", "continuous", 0.005, "m",
               lo=0.001, hi=0.02, group="fixings"),
-    ParamSpec("fixing_layer_penetrated", "Layer penetrated by fixing (index)", "int", 0, "-",
-              lo=0, hi=3, group="fixings"),
 
     # --- Rainscreen brackets --------------------------------------------------
     ParamSpec("bracket_chi_b", "Bracket point thermal bridge (chi)", "continuous", 0.028, "W/K",
               lo=0.001, hi=0.5, group="brackets"),
 
     # --- Steel material -------------------------------------------------------
+    # (Young's modulus and density are hardcoded in assembly.py — standard
+    # structural steel, not user-configurable.)
     ParamSpec("steel_conductivity", "Steel conductivity", "continuous", 50.0, "W/mK",
               lo=10.0, hi=80.0, group="materials"),
-    ParamSpec("steel_E", "Steel Young's modulus", "continuous", 205e9, "Pa",
-              lo=190e9, hi=220e9, group="materials"),
-    ParamSpec("steel_density", "Steel density", "continuous", 7850.0, "kg/m³",
-              lo=7000.0, hi=8500.0, group="materials"),
     ParamSpec("steel_CO2", "Steel embodied carbon factor (A1-3)", "continuous", 2.91, "kgCO2e/kg",
               lo=0.1, hi=10.0, group="materials"),
 
@@ -114,22 +130,60 @@ PARAMETERS: list[ParamSpec] = [
     ParamSpec("r_se", "External surface resistance", "continuous", 0.13, "m²K/W",
               lo=0.01, hi=0.25, group="buildup"),
 
-    # --- Categorical scenario inputs (fixed-or-choice, never GA variables) ---
+    # --- General information (fixed-or-choice, never GA variables) -----------
     ParamSpec("cladding_type", "Cladding type", "categorical",
               "Ceramic Open Jointed Rainscreen", "-",
-              choices=CLADDING_TYPES, rangeable=False, group="cladding"),
+              choices=CLADDING_TYPES, rangeable=False, group="general"),
     ParamSpec("backing_type", "Backing type", "categorical", "SFS", "-",
-              choices=("SFS",), rangeable=False, group="sfs"),
+              choices=("SFS",), rangeable=False, group="general"),
+
+    # --- SFS scenario inputs --------------------------------------------------
     ParamSpec("sfs_location", "SFS location", "categorical", "oversail", "-",
               choices=("oversail", "infill"), rangeable=False, group="sfs"),
+    ParamSpec("n_studs_hor", "Number of horizontal studs", "int", 3, "-",
+              lo=1, hi=6, group="sfs"),
     ParamSpec("sfs_h_sfs", "SFS height (required if infill)", "continuous", None, "m",
               lo=0.5, hi=6.0, rangeable=False, optional=True, group="sfs"),
+    # Only meaningful when the C-section is ranged: the GA then derives the
+    # insulation depth from each candidate profile's depth
+    ParamSpec("match_insulation_to_section", "Match insulation depth to profile depth",
+              "bool", False, "-", rangeable=False, group="sfs"),
 ]
 
 BY_KEY: dict[str, ParamSpec] = {p.key: p for p in PARAMETERS}
 
-# The historic GA design variables, in x0..x7 order
+# The default GA design variables (first 8 registry entries)
 GA_VARIABLE_KEYS = [p.key for p in PARAMETERS[:8]]
+
+# Build-up presented as a layer table (exterior to interior). The SFS pseudo-
+# row marks where the steel frame sits physically; its inputs live in the SFS
+# group. Surface rows have no thickness.
+BUILDUP_LAYERS: list[dict] = [
+    {"kind": "surface", "label": "External surface resistance",
+     "value_key": "r_se", "value_kind": "resistance"},
+    {"kind": "layer", "label": "Insulation (external)",
+     "thickness_key": "bu_insul_thickness", "value_key": "bu_insul_cond",
+     "value_kind": "conductivity"},
+    {"kind": "layer", "label": "External sheathing",
+     "thickness_key": "bu_sheath_thickness", "value_key": "bu_sheath_cond",
+     "value_kind": "conductivity"},
+    {"kind": "pseudo", "label": "SFS (steel frame + insulation)",
+     "note": "defined in the SFS section below"},
+    {"kind": "layer", "label": "Internal air cavity",
+     "thickness_key": "bu_aircav_thickness", "value_key": "bu_aircav_resistance",
+     "value_kind": "resistance"},
+    {"kind": "layer", "label": "Plasterboard",
+     "thickness_key": "bu_plaster_thickness", "value_key": "bu_plaster_cond",
+     "value_kind": "conductivity"},
+    {"kind": "surface", "label": "Internal surface resistance",
+     "value_key": "r_si", "value_kind": "resistance"},
+]
+
+# Registry drift guard: every key referenced by the layer table must exist
+for _row in BUILDUP_LAYERS:
+    for _k in ("thickness_key", "value_key"):
+        if _row.get(_k) is not None and _k in _row:
+            assert _row[_k] in BY_KEY, f"BUILDUP_LAYERS references unknown parameter '{_row[_k]}'"
 
 
 class ConfigError(ValueError):
@@ -158,6 +212,10 @@ def validate_value(spec: ParamSpec, value) -> object:
     if spec.vtype == "categorical":
         if value not in spec.choices:
             raise ConfigError(f"'{spec.key}' must be one of {spec.choices}, got {value!r}")
+        return value
+    if spec.vtype == "bool":
+        if not isinstance(value, bool):
+            raise ConfigError(f"'{spec.key}' must be true or false, got {value!r}")
         return value
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ConfigError(f"'{spec.key}' must be a number, got {value!r}")

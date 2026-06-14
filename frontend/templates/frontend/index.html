@@ -1,0 +1,69 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TreasureMap — Façade Configurator</title>
+  <link rel="stylesheet" href="{% static 'frontend/css/app.css' %}">
+  <script src="{% static 'frontend/vendor/plotly.min.js' %}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>TreasureMap</h1>
+      <span class="subtitle">Façade Configurator</span>
+    </div>
+  </header>
+
+  <main>
+    <p id="loading-note">Loading parameter registry…</p>
+
+    <section id="form-area" hidden></section>
+
+    <div id="action-bar" hidden>
+      <button id="btn-reset" type="button" class="ghost">Reset to defaults</button>
+      <span id="range-badge" class="badge" hidden></span>
+      <button id="btn-calculate" type="button" class="primary">Calculate</button>
+    </div>
+
+    <section id="targets-area" hidden>
+      <div class="card targets-card">
+        <h2>Targets</h2>
+        <p class="targets-note">Designs are judged against these limits — they drive the
+          pass/fail lights and the optimiser's feasibility.</p>
+        <div class="targets-grid" id="targets-grid"></div>
+      </div>
+    </section>
+
+    <section id="results-area" hidden></section>
+  </main>
+
+  <dialog id="optimise-dialog">
+    <h2>Optimise this façade?</h2>
+    <p id="dialog-message"></p>
+    <ul id="dialog-ranged-list"></ul>
+    <div class="ga-mode" role="radiogroup">
+      <label><input type="radio" name="ga-mode" value="auto" checked>
+        Choose automatically <span class="hint">— exhaustive (guaranteed optimal) for small spaces, otherwise an auto-sized GA</span></label>
+      <label><input type="radio" name="ga-mode" value="manual">
+        Set GA parameters manually</label>
+    </div>
+    <fieldset class="ga-settings" id="ga-settings" disabled>
+      <legend>GA settings</legend>
+      <label>Generations <input id="ga-n-gen" type="number" min="1" step="1" value="100"></label>
+      <label>Population <input id="ga-pop-size" type="number" min="4" step="4" value="48"></label>
+      <label>Log every <input id="ga-log-every" type="number" min="1" step="1" value="5"></label>
+      <label>Seed <input id="ga-seed" type="number" min="1" step="1" value="42"></label>
+      <button type="button" id="ga-preset-quick" class="ghost small">Quick preset (20 × 16)</button>
+    </fieldset>
+    <div class="dialog-actions">
+      <button type="button" id="dialog-cancel" class="ghost">Cancel</button>
+      <button type="button" id="dialog-confirm" class="primary">Run optimisation</button>
+    </div>
+  </dialog>
+
+  <div id="toast-container"></div>
+
+  <script type="module" src="{% static 'frontend/js/app.js' %}"></script>
+</body>
+</html>

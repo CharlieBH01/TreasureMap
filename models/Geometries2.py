@@ -58,7 +58,6 @@ class Profile_C:
 @dataclass
 class SFS:
     location:str
-    n_studs_hor: int
     h_wall: float
     steel: Material
     spacingHor: float
@@ -68,10 +67,22 @@ class SFS:
     spacingLoaded: Optional[float] = None # loaded stud spacing for structural calcs (m); defaults to spacingHor
     EC: Optional[float] = None  # Embodied Carbon (kg CO2e); calculated in sustainability module
     h_sfs: Optional[float] = None # height of the SFS, only required if location is infill
+    n_studs_hor: Optional[int] = None # number of horizontal studs; required if infill (or oversail without spacing)
+    studSpacingVert: Optional[float] = None # vertical spacing of horizontal studs (m); drives n_studs_hor when oversail
     def __post_init__(self):
         if self.spacingLoaded is None:
             self.spacingLoaded = self.spacingHor
-        self.studSpacingVert = self.h_wall / (self.n_studs_hor + 1)
+        # Oversailing walls are specified by stud spacing; infill walls by stud
+        # count. Convert here so every downstream calc keeps reading
+        # n_studs_hor / studSpacingVert unchanged.
+        if self.location == "oversail" and self.studSpacingVert is not None:
+            self.n_studs_hor = max(1, round(self.h_wall / self.studSpacingVert - 1))
+        elif self.n_studs_hor is not None:
+            self.studSpacingVert = self.h_wall / (self.n_studs_hor + 1)
+        else:
+            raise ValueError(
+                "SFS requires n_studs_hor (infill) or studSpacingVert (oversail)."
+            )
         self.Frac_web_hor = self.sectionHor.gauge / (self.h_wall / self.n_studs_hor)
         self.Frac_web_vert = self.sectionVert.gauge / self.spacingHor
         self.Frac_web = self.Frac_web_hor + self.Frac_web_vert ## review this
