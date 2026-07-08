@@ -1,4 +1,4 @@
-import models.Geometries2 as Geo
+import models.geometry as Geo
 import models.structural as Structural
 
 # ---------------------------------------------------------------------------

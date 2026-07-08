@@ -1,4 +1,4 @@
-from models.Geometries2 import Profile_C, Layer, Material, SFS, BuildUp, Slab, Fixing, FixingArrangement, Bracket, BracketArrangement, Facade
+from models.geometry import Profile_C, Layer, Material, SFS, BuildUp, Slab, Fixing, FixingArrangement, Bracket, BracketArrangement, Facade
 import models.ThermalCalcs as Thermal
 
 def U_total(facade: Facade)-> float:

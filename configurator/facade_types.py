@@ -26,6 +26,7 @@ GROUPS: list[GroupSpec] = [
     GroupSpec("geometry", "Geometry"),
     GroupSpec("buildup", "Wall build-up"),
     GroupSpec("sfs", "SFS system"),
+    GroupSpec("mullions", "Mullion system"),
     GroupSpec("fixings", "Cladding fixings"),
     GroupSpec("brackets", "Rainscreen brackets"),
     GroupSpec("slab", "Slab thermal bridge"),
@@ -51,7 +52,16 @@ FACADE_TYPES: list[FacadeType] = [
         label="Rainscreen",
         description="Rainscreen cladding (ventilated cavity, bracket-supported). "
                     "The backing system is chosen via Backing type.",
-        groups=tuple(g.key for g in GROUPS),
+        groups=tuple(g.key for g in GROUPS if g.key != "mullions"),
+        overrides={"facade_type": "rainscreen"},
+    ),
+    FacadeType(
+        key="stick",
+        label="Stick-system curtain wall",
+        description="Stick-system curtain wall — mullion structural check only "
+                    "for now; glass and thermal performance come later.",
+        groups=("general", "geometry", "mullions", "loading", "materials"),
+        overrides={"facade_type": "stick"},
     ),
 ]
 

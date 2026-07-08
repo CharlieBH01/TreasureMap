@@ -151,6 +151,11 @@ class FacadeConfig:
 
     @staticmethod
     def _cross_validate(cfg: "FacadeConfig") -> None:
+        # The cross-constraints below are all SFS-specific; stick-system curtain
+        # walls have no SFS/insulation coupling, so skip them.
+        ft = cfg.values.get("facade_type")
+        if isinstance(ft, Fixed) and ft.value == "stick":
+            return
         loc = cfg.values.get("sfs_location")
         h_sfs = cfg.values.get("sfs_h_sfs")
         if isinstance(loc, Fixed) and loc.value == "infill":

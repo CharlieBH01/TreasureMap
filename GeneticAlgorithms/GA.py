@@ -175,14 +175,21 @@ def _evaluate_individual(ind):
     if values.get("match_insulation_to_section"):
         # Insulation depth is derived from the candidate profile, not searched
         values["sfs_insulation_depth"] = DEPTH_M_BY_ROW[int(values["section_row"])]
-    facade, sfs, buildup = build_facade(values)
+    facade, system, buildup = build_facade(values)
     # float() casts strip numpy scalar types so results stay JSON serializable
     EC = float(Sustainability.calcEC_Facade(facade))
-    U_total = float(RainscreenSFS.U_total(facade=facade))
-    I_Util = float(Structural.calcUtilisation_SFS(sfs, buildup, windLoad=values["wind_load"]))
+    if values.get("facade_type", "rainscreen") == "stick":
+        # Thermal not modelled yet: stub U_total and never fail the U gate.
+        U_total = C.STICK_U_STUB
+        u_limit = C.LIMIT_U_TOTAL_STICK
+        I_Util = float(Structural.calcUtilisation_Mullion(system, windLoad=values["wind_load"]))
+    else:
+        U_total = float(RainscreenSFS.U_total(facade=facade))
+        u_limit = _WORKER_TARGETS["U_total"]
+        I_Util = float(Structural.calcUtilisation_SFS(system, buildup, windLoad=values["wind_load"]))
     t = _WORKER_TARGETS
     # All three are feasibility checks; only U_total and EC are minimised
-    if U_total > t["U_total"] or I_Util > t["I_Util"] or EC > t["EC"]:
+    if U_total > u_limit or I_Util > t["I_Util"] or EC > t["EC"]:
         return ((C.PENALTY, C.PENALTY), I_Util)
     return ((-U_total, -EC), I_Util)
 

@@ -1,4 +1,4 @@
-from models.Geometries2 import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement, Facade, Material
+from models.geometry import Bracket, BracketArrangement, BuildUp, Layer, SFS, Slab, FixingArrangement, Facade, Material
 
 def calcR_se(buildup: BuildUp) -> float:
     """

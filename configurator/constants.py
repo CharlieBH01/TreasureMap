@@ -33,3 +33,10 @@ SEED = 42
 
 # Sentinel fitness for infeasible designs (DEAP maximises, so very negative)
 PENALTY = -1e6
+
+# Stick-system curtain wall: thermal (U-value) is not modelled yet, so a stick
+# design reports a stub U_total and is never failed on the U gate. The mullion
+# structural check (I_Util) and embodied carbon (EC) are the live metrics.
+STICK_U_STUB = 0.0
+LIMIT_U_TOTAL_STICK = 1e9
+

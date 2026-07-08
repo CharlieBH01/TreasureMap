@@ -14,7 +14,11 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from models.structural import _CLADDING_500, _CLADDING_360
+from models.geometry import SUPPORT_CONDITIONS
 from configurator.sections import SECTION_ROWS, SECTION_LABELS
+from configurator.mullion_sections import (
+    ALU_SECTION_ROWS, ALU_SECTION_LABELS, ADDON_SECTION_ROWS, ADDON_SECTION_LABELS,
+)
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,8 @@ PARAMETERS: list[ParamSpec] = [
               lo=10.0, hi=80.0, group="materials"),
     ParamSpec("steel_CO2", "Steel embodied carbon factor (A1-3)", "continuous", 2.91, "kgCO2e/kg",
               lo=0.1, hi=10.0, group="materials"),
+    ParamSpec("alu_CO2", "Aluminium embodied carbon factor (A1-3)", "continuous", 8.0, "kgCO2e/kg",
+              lo=0.1, hi=30.0, group="materials"),
 
     # --- SFS insulation -------------------------------------------------------
     ParamSpec("sfs_insulation_conductivity", "SFS insulation conductivity", "continuous", 0.035, "W/mK",
@@ -131,6 +137,12 @@ PARAMETERS: list[ParamSpec] = [
               lo=0.01, hi=0.25, group="buildup"),
 
     # --- General information (fixed-or-choice, never GA variables) -----------
+    # Selects which façade physics build_facade() assembles. Drives which group
+    # of parameters the frontend shows (see facade_types.FACADE_TYPES).
+    ParamSpec("facade_type", "Façade type", "categorical", "rainscreen", "-",
+              choices=("rainscreen", "stick"),
+              choice_labels=("Rainscreen", "Stick-system curtain wall"),
+              rangeable=False, group="general"),
     ParamSpec("cladding_type", "Cladding type", "categorical",
               "Ceramic Open Jointed Rainscreen", "-",
               choices=CLADDING_TYPES, rangeable=False, group="general"),
@@ -148,6 +160,45 @@ PARAMETERS: list[ParamSpec] = [
     # insulation depth from each candidate profile's depth
     ParamSpec("match_insulation_to_section", "Match insulation depth to profile depth",
               "bool", False, "-", rangeable=False, group="sfs"),
+
+    # --- Stick-system curtain wall (façade_type = "stick") -------------------
+    # Construction type is chosen once for the whole wall (proprietary aluminium
+    # profile or steel add-on/RHS); the matching catalogue applies to both the
+    # mullion and the transom. The mullion's *_section_row is the stick GA
+    # design variable (mirrors section_row); the unused construction's row is
+    # present-but-inert. Mullion span = wall_height.
+    ParamSpec("mullion_construction_type", "Mullion construction", "categorical",
+              "aluminium_profile", "-",
+              choices=("aluminium_profile", "add_on"),
+              choice_labels=("Aluminium profile", "Add-on construction (steel RHS)"),
+              rangeable=False, group="mullions"),
+    ParamSpec("mullion_alu_section_row", "Aluminium mullion profile", "discrete",
+              ALU_SECTION_ROWS[0], "-",
+              lo=min(ALU_SECTION_ROWS), hi=max(ALU_SECTION_ROWS),
+              choices=ALU_SECTION_ROWS, choice_labels=ALU_SECTION_LABELS, group="mullions"),
+    ParamSpec("mullion_rhs_section_row", "RHS mullion section", "discrete",
+              ADDON_SECTION_ROWS[0], "-",
+              lo=min(ADDON_SECTION_ROWS), hi=max(ADDON_SECTION_ROWS),
+              choices=ADDON_SECTION_ROWS, choice_labels=ADDON_SECTION_LABELS, group="mullions"),
+    ParamSpec("mullion_support_condition", "Mullion support condition", "categorical",
+              "pinned_sliding", "-",
+              choices=SUPPORT_CONDITIONS, rangeable=False, group="mullions"),
+    ParamSpec("mullion_bay_a", "Bay width (one side)", "continuous", 1.5, "m",
+              lo=0.3, hi=6.0, step=0.005, group="mullions"),
+    ParamSpec("mullion_bay_b", "Bay width (other side)", "continuous", 1.5, "m",
+              lo=0.3, hi=6.0, step=0.005, group="mullions"),
+    # Transom section (its own, independent of the mullion). The transom is
+    # modelled but not yet load-checked or counted in EC, so these are inert for
+    # the objectives today — they become live design variables when the transom
+    # check lands. Keep fixed/defaulted for now.
+    ParamSpec("transom_alu_section_row", "Aluminium transom profile", "discrete",
+              ALU_SECTION_ROWS[0], "-",
+              lo=min(ALU_SECTION_ROWS), hi=max(ALU_SECTION_ROWS),
+              choices=ALU_SECTION_ROWS, choice_labels=ALU_SECTION_LABELS, group="mullions"),
+    ParamSpec("transom_rhs_section_row", "RHS transom section", "discrete",
+              ADDON_SECTION_ROWS[0], "-",
+              lo=min(ADDON_SECTION_ROWS), hi=max(ADDON_SECTION_ROWS),
+              choices=ADDON_SECTION_ROWS, choice_labels=ADDON_SECTION_LABELS, group="mullions"),
 ]
 
 BY_KEY: dict[str, ParamSpec] = {p.key: p for p in PARAMETERS}

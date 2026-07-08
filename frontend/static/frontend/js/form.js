@@ -75,8 +75,10 @@ export class ConfiguratorForm {
 
   orderParams(groupKey, params) {
     // match_insulation_to_section is not a standalone row — it renders as a
-    // checkbox on the insulation depth row
-    params = params.filter((p) => p.key !== "match_insulation_to_section");
+    // checkbox on the insulation depth row. facade_type is rendered by the
+    // dedicated picker (buildFacadeTypeRow), not as a general-info row.
+    params = params.filter(
+      (p) => p.key !== "match_insulation_to_section" && p.key !== "facade_type");
     // sfs_location drives the visible stud parameter — keep it on top
     if (groupKey !== "sfs") return params;
     return [...params].sort(
@@ -483,6 +485,8 @@ export class ConfiguratorForm {
         values[spec.key] = entry;
       }
     }
+    // facade_type is chosen via the dedicated picker, not a form row
+    values.facade_type = this.facadeType.key;
     // Match flag rides on the insulation row's checkbox (not its own param row)
     if (this.sectionRanged() && this.matchOn) {
       values.match_insulation_to_section = true;
